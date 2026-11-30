@@ -37,3 +37,33 @@ YouTube Data APIには、YouTube全体から投稿者のチャンネルIDだけ�
 - Supabase Service Role KeyとYouTube API KeyはCloudflare Worker Secretにのみ保存します。
 - ブラウザへSecretを返しません。
 - SupabaseテーブルはRLS有効です。認証・権限設計が完成するまで、一般ユーザー向けの読み書きポリシーは追加しません。
+
+
+## 初回デプロイ手順
+
+### GitHub Pages
+1. GitHubでこのリポジトリの **Settings → Pages** を開く。
+2. Build and deployment の Source を **Deploy from a branch** にする。
+3. Branch を **main**、Folder を **/ (root)** にして Save。
+4. 公開先は通常 `https://karaage-chikin.github.io/comment-finder/` です。
+
+### Cloudflare Worker
+Workerの既存Secretを維持したまま、Cloudflareに接続した端末でリポジトリを取得してデプロイします。
+
+```bash
+npm install -g wrangler
+wrangler login
+git clone https://github.com/karaage-chikin/comment-finder.git
+cd comment-finder
+wrangler deploy
+```
+
+Cloudflare Dashboardの `comment-finder-api` に登録済みの3つのSecret（`YOUTUBE_API_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_URL`）は、値をGitHubへコピーしないでください。デプロイ後、DashboardのWorker Settingsで3つのSecretが残っていることを確認してください。
+
+デプロイ後は次のURLを開いて確認できます。
+
+- `https://comment-finder-api.karaage-chikin-029.workers.dev/health`
+- `https://comment-finder-api.karaage-chikin-029.workers.dev/api/status`
+- `https://comment-finder-api.karaage-chikin-029.workers.dev/api/connection-test`
+
+注意: この初期段階では、Workerの検索・収集APIはまだ実装していません。接続確認と画面の土台までです。
