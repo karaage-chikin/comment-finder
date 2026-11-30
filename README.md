@@ -1,69 +1,59 @@
 # Comment Finder
 
-YouTubeの公開コメントを保存し、取得済みデータをチャンネルIDなどで検索するためのWebアプリです。
+YouTubeの公開コメントを段階的に保存し、投稿者チャンネルIDから検索するWebアプリです。
 
-## 現在の状態
+## 現在の構成
 
-- `index.html`: 日本語の初期画面とWorker/Supabase接続確認UI
+- `index.html`: 検索画面、収集状況ダッシュボード、収集ルール表示
 - `worker/worker.js`: Cloudflare Worker API
 - `wrangler.toml`: Worker設定
-- Supabaseテーブル: `cf_channels`, `cf_videos`, `cf_comments`, `cf_scan_jobs`
+- Supabase: `cf_channels`, `cf_videos`, `cf_comments`, `cf_scan_jobs`
 
-## デプロイ
+## 検索
 
-GitHub Pagesを有効にし、`main` ブランチのルートを公開してください。
+`GET /api/search?authorChannelId=UC...` は保存済みコメントから投稿者IDで検索し、コメント本文・動画タイトル・動画ID・YouTube動画URLを返します。承認済みチャンネルの動画に関連付けられたコメントだけが検索結果になります。
 
-Cloudflare Workerは `wrangler deploy` でデプロイできます。必要なSecretはCloudflare側で設定し、GitHubには絶対に登録しないでください。
+## ダッシュボード
 
-必要なWorker Secret:
-- `YOUTUBE_API_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_URL`（現在はSecretとして登録済み）
+`GET /api/dashboard` は承認済みチャンネル数、過去5年以内の動画数、コメント数、収集待ち・実行中・失敗ジョブ数を集計します。
+
+## 自動収集の条件
+
+- 動画投稿日が実行時点から過去5年以内
+- 日本語と判定できる動画
+- チャンネル所有者の確認・収集同意が管理者によって確認済み
+- YouTube Data APIの利用枠・レート制限の範囲内
+
+動画の言語はYouTubeの `defaultLanguage` / `defaultAudioLanguage` を優先し、欠けている場合はタイトル・説明文の補助判定を使用します。コメントはページ単位で取得し、ページトークンを保存して再開可能にします。コメントIDと動画IDで重複を防ぎます。
+
+**注意:** 現在のWorkerには検索・ダッシュボード・接続確認・承認済みチャンネルへの収集ジョブ登録APIまで実装しています。YouTubeから動画・コメントを実際にページング収集するスケジューラーは次の実装段階です。未実装の自動収集が動作中であるとは表示しません。
 
 ## API
 
-- `GET /health` — Worker稼働確認
-- `GET /api/status` — 必須設定の有無（値は返しません）
-- `GET /api/connection-test` — Supabase REST APIへの読み取り接続確認
+- `GET /health`
+- `GET /api/status`
+- `GET /api/connection-test`
+- `GET /api/dashboard`
+- `GET /api/search?authorChannelId=UC...`
+- `POST /api/admin/scan` (管理者認証必須、承認済みチャンネルのみ)
 
-## 検索仕様と制約
+## Worker Secrets
 
-YouTube Data APIには、YouTube全体から投稿者のチャンネルIDだけでコメントを逆引きするAPIはありません。既知の公開動画からコメントを取得し、そのデータ内で投稿者IDを照合します。検索結果は取得済みデータの範囲に限られます。
+Cloudflare Workerに以下を設定します。値はGitHubに登録しないでください。
 
-本アプリは公開コメントを扱い、API利用規約とプライバシーに配慮します。大量収集や無制限の個人追跡を目的とした機能は提供しません。
+- `YOUTUBE_API_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_URL`
+- `ADMIN_API_TOKEN` (管理API用の新しいSecret。未設定なら収集ジョブ登録は無効)
+
+`ADMIN_API_TOKEN` はCloudflare DashboardのWorker `comment-finder-api` → Settings → Variables and Secrets → Add → Secret から登録します。十分に長いランダム値を設定し、ブラウザに埋め込まないでください。
+
+## デプロイ
+
+GitHub Pages: Settings → Pages → Deploy from a branch → main / root。
+
+Worker: リポジトリのルートで `wrangler deploy`。既存SecretはCloudflare側に保持し、GitHubへコピーしないでください。
 
 ## セキュリティ
 
-- Supabase Service Role KeyとYouTube API KeyはCloudflare Worker Secretにのみ保存します。
-- ブラウザへSecretを返しません。
-- SupabaseテーブルはRLS有効です。認証・権限設計が完成するまで、一般ユーザー向けの読み書きポリシーは追加しません。
-
-
-## 初回デプロイ手順
-
-### GitHub Pages
-1. GitHubでこのリポジトリの **Settings → Pages** を開く。
-2. Build and deployment の Source を **Deploy from a branch** にする。
-3. Branch を **main**、Folder を **/ (root)** にして Save。
-4. 公開先は通常 `https://karaage-chikin.github.io/comment-finder/` です。
-
-### Cloudflare Worker
-Workerの既存Secretを維持したまま、Cloudflareに接続した端末でリポジトリを取得してデプロイします。
-
-```bash
-npm install -g wrangler
-wrangler login
-git clone https://github.com/karaage-chikin/comment-finder.git
-cd comment-finder
-wrangler deploy
-```
-
-Cloudflare Dashboardの `comment-finder-api` に登録済みの3つのSecret（`YOUTUBE_API_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_URL`）は、値をGitHubへコピーしないでください。デプロイ後、DashboardのWorker Settingsで3つのSecretが残っていることを確認してください。
-
-デプロイ後は次のURLを開いて確認できます。
-
-- `https://comment-finder-api.karaage-chikin-029.workers.dev/health`
-- `https://comment-finder-api.karaage-chikin-029.workers.dev/api/status`
-- `https://comment-finder-api.karaage-chikin-029.workers.dev/api/connection-test`
-
-注意: この初期段階では、Workerの検索・収集APIはまだ実装していません。接続確認と画面の土台までです。
+SupabaseのRLSは有効です。ブラウザからService Role Keyへアクセスさせず、Worker経由でのみデータベースへアクセスします。収集対象の承認状態は `cf_channels.consent_status = 'verified'` で判定します。
