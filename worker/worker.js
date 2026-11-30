@@ -29,10 +29,10 @@ async function cacheAuthors(e,comments){
  const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))];
  for(let i=0;i<ids.length;i+=50){
   const batch=ids.slice(i,i+50);
-  const known=await db(e,"cf_authors?select=channel_id&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
+  const known=await db(e,"cf_authors?select=channel_id,handle,fetched_at&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
   if(!known.ok)throw Error("author_cache_lookup_failed:"+known.status);
-  const knownIds=new Set((await known.json()).map(x=>x.channel_id));
-  const missing=batch.filter(id=>!knownIds.has(id));
+  const knownRows=await known.json();const knownMap=new Map(knownRows.map(x=>[x.channel_id,x]));const refreshBefore=Date.now()-30*24*60*60*1000;
+  const missing=batch.filter(id=>{const a=knownMap.get(id);return !a||(!a.handle&&Date.parse(a.fetched_at||0)<refreshBefore)});
   if(!missing.length)continue;
   const details=await yt(e,"channels",{part:"snippet",id:missing.join(","),maxResults:50});
   const rows=(details.items||[]).map(ch=>({channel_id:ch.id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:new Date().toISOString(),updated_at:new Date().toISOString()}));
@@ -69,7 +69,7 @@ async function handle(request,env){const cors="*",u=new URL(request.url);if(requ
    if(valid(id))ids=[id];
    else{
     const filter=match==="exact"?"eq."+encodeURIComponent(rawHandle):"ilike."+encodeURIComponent("*"+rawHandle+"*");
-    const ar=await db(env,"cf_authors?select=channel_id,handle,display_name&handle=not.is.null&handle="+filter+"&limit=100");
+    const ar=await db(env,"cf_authors?select=channel_id,handle,display_name&handle="+filter+"&limit=100");
     if(!ar.ok)throw Error("author_handle_lookup_failed:"+ar.status);
     ids=(await ar.json()).map(x=>x.channel_id);
    }
