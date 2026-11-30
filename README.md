@@ -22,6 +22,7 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 - GET /api/connection-test
 - GET /api/dashboard
 - GET /api/search?authorChannelId=UC...
+- POST /api/admin/register-channel (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC...","displayName":"...","permissionConfirmed":true}; only owner/explicitly consented channels)
 - POST /api/admin/scan (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC..."})
 - POST /api/admin/run-once (Authorization: Bearer ADMIN_API_TOKEN)
 
