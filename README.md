@@ -16,6 +16,11 @@ Cloudflare Worker Cron（15分ごと）がキューから1ページずつ処理�
 
 YouTube APIの利用枠やコメント無効化・削除・非公開化の状態により取得できない情報があります。API制限に達した場合はジョブエラーとして記録されます。コメント取得対象は、管理者が確認・承認したチャンネルの動画に限定します。
 
+## Web pages
+- `index.html`: dashboard and admin tools.
+- `comments.html`: saved comments list, opened in a separate tab.
+- `config.js`: shared API base URL for production/staging switching.
+
 ## API
 - GET /health
 - GET /api/status
