@@ -24,7 +24,7 @@ async function processChannelVideos(e,job){let state={};try{state=job.cursor?JSO
  if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({playlistId:playlist,pageToken:next}),items_processed:(job.items_processed||0)+ids.length,error_code:null,error_message:null});
  else await patchJob(e,job.id,{status:"completed",cursor:JSON.stringify({playlistId:playlist,pageToken:null}),items_processed:(job.items_processed||0)+ids.length,finished_at:new Date().toISOString()});
 }
-function extractHandle(customUrl){const raw=String(customUrl||"").trim();const m=raw.match(/(?:^|\\/)@([A-Za-z0-9._-]+)/)||raw.match(/^@([A-Za-z0-9._-]+)$/);return m?m[1].toLowerCase():null}
+function extractHandle(customUrl){const raw=String(customUrl||"").trim();const m=raw.match(/@([A-Za-z0-9._-]+)/);return m?m[1].toLowerCase():null}
 async function cacheAuthors(e,comments){
  const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))];
  for(let i=0;i<ids.length;i+=50){
