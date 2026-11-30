@@ -1,59 +1,32 @@
 # Comment Finder
 
-YouTubeの公開コメントを段階的に保存し、投稿者チャンネルIDから検索するWebアプリです。
+保存済みYouTube公開コメントを投稿者チャンネルIDで検索するWebアプリです。
 
-## 現在の構成
+## 自動収集エンジン
 
-- `index.html`: 検索画面、収集状況ダッシュボード、収集ルール表示
-- `worker/worker.js`: Cloudflare Worker API
-- `wrangler.toml`: Worker設定
-- Supabase: `cf_channels`, `cf_videos`, `cf_comments`, `cf_scan_jobs`
+Cloudflare Worker Cron（15分ごと）がキューから1ページずつ処理します。
 
-## 検索
+1. 承認済みチャンネルのUploadsプレイリストを発見
+2. 動画をページ単位で取得
+3. 動画投稿日が過去5年以内か確認
+4. 日本語判定（YouTubeの言語メタデータを優先。未指定時はタイトル・説明文の日本語文字比率で保守的に判定）
+5. コメントと返信を最大100件/ページで取得
+6. 投稿者チャンネルID・本文・動画IDをSupabaseへUpsert
+7. ページトークンをジョブcursorに保存し、次回Cronで続きから再開
 
-`GET /api/search?authorChannelId=UC...` は保存済みコメントから投稿者IDで検索し、コメント本文・動画タイトル・動画ID・YouTube動画URLを返します。承認済みチャンネルの動画に関連付けられたコメントだけが検索結果になります。
-
-## ダッシュボード
-
-`GET /api/dashboard` は承認済みチャンネル数、過去5年以内の動画数、コメント数、収集待ち・実行中・失敗ジョブ数を集計します。
-
-## 自動収集の条件
-
-- 動画投稿日が実行時点から過去5年以内
-- 日本語と判定できる動画
-- チャンネル所有者の確認・収集同意が管理者によって確認済み
-- YouTube Data APIの利用枠・レート制限の範囲内
-
-動画の言語はYouTubeの `defaultLanguage` / `defaultAudioLanguage` を優先し、欠けている場合はタイトル・説明文の補助判定を使用します。コメントはページ単位で取得し、ページトークンを保存して再開可能にします。コメントIDと動画IDで重複を防ぎます。
-
-**注意:** 現在のWorkerには検索・ダッシュボード・接続確認・承認済みチャンネルへの収集ジョブ登録APIまで実装しています。YouTubeから動画・コメントを実際にページング収集するスケジューラーは次の実装段階です。未実装の自動収集が動作中であるとは表示しません。
+YouTube APIの利用枠やコメント無効化・削除・非公開化の状態により取得できない情報があります。API制限に達した場合はジョブエラーとして記録されます。コメント取得対象は、管理者が確認・承認したチャンネルの動画に限定します。
 
 ## API
+- GET /health
+- GET /api/status
+- GET /api/connection-test
+- GET /api/dashboard
+- GET /api/search?authorChannelId=UC...
+- POST /api/admin/scan (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC..."})
+- POST /api/admin/run-once (Authorization: Bearer ADMIN_API_TOKEN)
 
-- `GET /health`
-- `GET /api/status`
-- `GET /api/connection-test`
-- `GET /api/dashboard`
-- `GET /api/search?authorChannelId=UC...`
-- `POST /api/admin/scan` (管理者認証必須、承認済みチャンネルのみ)
+## Secrets
+Cloudflare Worker Secrets: YOUTUBE_API_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, ADMIN_API_TOKEN. ADMIN_API_TOKENは新しいランダムSecretとしてCloudflare側に設定し、ブラウザ/GitHubには絶対に置かないでください。
 
-## Worker Secrets
-
-Cloudflare Workerに以下を設定します。値はGitHubに登録しないでください。
-
-- `YOUTUBE_API_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_URL`
-- `ADMIN_API_TOKEN` (管理API用の新しいSecret。未設定なら収集ジョブ登録は無効)
-
-`ADMIN_API_TOKEN` はCloudflare DashboardのWorker `comment-finder-api` → Settings → Variables and Secrets → Add → Secret から登録します。十分に長いランダム値を設定し、ブラウザに埋め込まないでください。
-
-## デプロイ
-
-GitHub Pages: Settings → Pages → Deploy from a branch → main / root。
-
-Worker: リポジトリのルートで `wrangler deploy`。既存SecretはCloudflare側に保持し、GitHubへコピーしないでください。
-
-## セキュリティ
-
-SupabaseのRLSは有効です。ブラウザからService Role Keyへアクセスさせず、Worker経由でのみデータベースへアクセスします。収集対象の承認状態は `cf_channels.consent_status = 'verified'` で判定します。
+## Deploy
+`wrangler deploy`。Cronは15分間隔です。GitHub Pagesはリポジトリ設定でmain / rootを公開対象にしてください。
