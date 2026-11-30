@@ -1,115 +1,49 @@
-const ALLOWED_ORIGIN = "https://karaage-chikin.github.io";
-const FIVE_YEARS_MS = 5 * 365.2425 * 24 * 60 * 60 * 1000;
-
-function json(data, status = 200, origin = ALLOWED_ORIGIN) {
-  return new Response(JSON.stringify(data), { status, headers: {
-    "content-type":"application/json; charset=utf-8","cache-control":"no-store",
-    "access-control-allow-origin":origin,"access-control-allow-methods":"GET, POST, OPTIONS",
-    "access-control-allow-headers":"content-type, authorization"
-  }});
+const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
+const FIVE_YEARS_MS=5*365.2425*24*60*60*1000;
+const YT="https://www.googleapis.com/youtube/v3/";
+function json(d,s=200,o=ALLOWED_ORIGIN){return new Response(JSON.stringify(d),{status:s,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":o,"access-control-allow-methods":"GET, POST, OPTIONS","access-control-allow-headers":"content-type, authorization"}})}
+function count(r){const m=(r.headers.get("content-range")||"").match(/\/(\d+)$/);return m?Number(m[1]):null}
+function h(e,x={}){return{apikey:e.SUPABASE_SERVICE_ROLE_KEY,authorization:"Bearer "+e.SUPABASE_SERVICE_ROLE_KEY,accept:"application/json",...x}}
+function db(e,p,x={}){return fetch(new URL("/rest/v1/"+p,new URL(e.SUPABASE_URL)),{headers:h(e,x)})}
+function valid(id){return /^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")}
+async function yt(e,resource,params={}){const u=new URL(resource,YT);for(const[k,v]of Object.entries({...params,key:e.YOUTUBE_API_KEY}))if(v!==undefined&&v!==null&&v!=="")u.searchParams.set(k,String(v));const r=await fetch(u);const d=await r.json();if(!r.ok){const err=new Error(d.error?.errors?.[0]?.reason||"youtube_api_error");err.apiMessage=d.error?.message||"YouTube API error";throw err}return d}
+async function patchJob(e,id,body){const r=await fetch(new URL("/rest/v1/cf_scan_jobs?id=eq."+id,e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(body)});if(!r.ok)throw Error("job update failed")}
+async function createJob(e,body){const r=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(body)});if(!r.ok)throw Error("job insert failed")}
+async function upsert(e,table,rows,conflict){if(!rows.length)return;const r=await fetch(new URL("/rest/v1/"+table+"?on_conflict="+conflict,e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"resolution=merge-duplicates,return=minimal"}),body:JSON.stringify(rows)});if(!r.ok)throw Error(table+" upsert failed: "+r.status)}
+function japaneseVideo(snippet){const explicit=snippet.defaultLanguage||snippet.defaultAudioLanguage;if(explicit)return explicit.toLowerCase().startsWith("ja")?"ja":null;const s=(snippet.title||"")+" "+(snippet.description||"");const jp=(s.match(/[\u3040-\u30ff\u3400-\u9fff]/g)||[]).length;const latin=(s.match(/[A-Za-z]/g)||[]).length;return jp>=6&&jp/(jp+latin+1)>=0.18?"ja":null}
+async function processChannelVideos(e,job){let state={};try{state=job.cursor?JSON.parse(job.cursor):{}}catch{};let playlist=state.playlistId,pageToken=state.pageToken;
+ if(!playlist){const c=await yt(e,"channels",{part:"contentDetails",id:job.channel_id,maxResults:1});playlist=c.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;if(!playlist){await patchJob(e,job.id,{status:"failed",error_code:"uploads_playlist_missing",error_message:"Uploads playlist not found",finished_at:new Date().toISOString()});return} }
+ const page=await yt(e,"playlistItems",{part:"contentDetails,snippet",playlistId:playlist,maxResults:50,pageToken});
+ const ids=(page.items||[]).map(x=>x.contentDetails?.videoId).filter(Boolean);
+ if(ids.length){const details=await yt(e,"videos",{part:"snippet",id:ids.join(","),maxResults:50});const cutoff=Date.now()-FIVE_YEARS_MS;const eligible=(details.items||[]).filter(v=>{const date=Date.parse(v.snippet?.publishedAt||"");return Number.isFinite(date)&&date>=cutoff&&date<=Date.now()&&japaneseVideo(v.snippet||{})==="ja"});
+  const rows=eligible.map(v=>({video_id:v.id,channel_id:job.channel_id,title:v.snippet.title||"",published_at:v.snippet.publishedAt,language_code:"ja",language_source:(v.snippet.defaultLanguage||v.snippet.defaultAudioLanguage)?"youtube_metadata":"title_description_heuristic",language_checked_at:new Date().toISOString()}));
+  await upsert(e,"cf_videos",rows,"video_id");
+  for(const v of eligible)await createJob(e,{channel_id:job.channel_id,status:"queued",job_type:"video_comments",cursor:JSON.stringify({videoId:v.id,pageToken:null}),items_processed:0});
+ }
+ const next=page.nextPageToken||null;
+ if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({playlistId:playlist,pageToken:next}),items_processed:(job.items_processed||0)+ids.length,error_code:null,error_message:null});
+ else await patchJob(e,job.id,{status:"completed",cursor:JSON.stringify({playlistId:playlist,pageToken:null}),items_processed:(job.items_processed||0)+ids.length,finished_at:new Date().toISOString()});
 }
-function countFrom(response) {
-  const value=response.headers.get("content-range")||"";
-  const match=value.match(/\/(\d+)$/);
-  return match ? Number(match[1]) : null;
+async function processVideoComments(e,job){let state={};try{state=JSON.parse(job.cursor||"{}")}catch{}const videoId=state.videoId;if(!videoId)throw Error("missing_video_id");
+ const v=await db(e,"cf_videos?select=video_id,published_at,language_code,channel_id&video_id=eq."+encodeURIComponent(videoId)+"&limit=1");if(!v.ok)throw Error("video_lookup_failed");const videos=await v.json();if(!videos.length||videos[0].language_code!=="ja"||Date.parse(videos[0].published_at)<Date.now()-FIVE_YEARS_MS){await patchJob(e,job.id,{status:"paused",error_code:"video_out_of_scope",error_message:"Video is outside the five-year Japanese-language collection scope",finished_at:new Date().toISOString()});return}
+ const params={part:"snippet,replies",videoId,maxResults:100,order:"time",pageToken:state.pageToken};let page;
+ try{page=await yt(e,"commentThreads",params)}catch(err){if(err.message==="commentsDisabled"||err.message==="videoNotFound"){await patchJob(e,job.id,{status:"paused",error_code:err.message,error_message:"Comments are unavailable for this video",finished_at:new Date().toISOString()});return}throw err}
+ const rows=[];for(const thread of page.items||[]){const top=thread.snippet?.topLevelComment;if(top){const s=top.snippet||{};rows.push({comment_id:top.id,video_id:videoId,author_channel_id:s.authorChannelId?.value||null,author_display_name:s.authorDisplayName||null,comment_text:s.textOriginal||s.textDisplay||"",published_at:s.publishedAt||null,updated_at:s.updatedAt||null,source:"youtube_data_api"});}
+  for(const reply of thread.replies?.comments||[]){const s=reply.snippet||{};rows.push({comment_id:reply.id,video_id:videoId,author_channel_id:s.authorChannelId?.value||null,author_display_name:s.authorDisplayName||null,comment_text:s.textOriginal||s.textDisplay||"",published_at:s.publishedAt||null,updated_at:s.updatedAt||null,source:"youtube_data_api"});}
+ }
+ await upsert(e,"cf_comments",rows,"comment_id");const next=page.nextPageToken||null;
+ const videoPatch=await fetch(new URL("/rest/v1/cf_videos?video_id=eq."+encodeURIComponent(videoId),e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify({comments_checked_at:new Date().toISOString(),next_page_token:next})});if(!videoPatch.ok)throw Error("video cursor update failed");
+ if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({videoId,pageToken:next}),items_processed:(job.items_processed||0)+rows.length,error_code:null,error_message:null});
+ else await patchJob(e,job.id,{status:"completed",cursor:JSON.stringify({videoId,pageToken:null}),items_processed:(job.items_processed||0)+rows.length,finished_at:new Date().toISOString()});
 }
-function supabaseHeaders(env, extra={}) {
-  return { apikey:env.SUPABASE_SERVICE_ROLE_KEY, authorization:"Bearer "+env.SUPABASE_SERVICE_ROLE_KEY,
-    accept:"application/json", ...extra };
-}
-async function dbGet(env, path, headers={}) {
-  const base=new URL(env.SUPABASE_URL);
-  return fetch(new URL("/rest/v1/"+path,base),{headers:supabaseHeaders(env,headers)});
-}
-async function ready(env) {
-  return Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);
-}
-function validChannelId(value) { return /^UC[a-zA-Z0-9_-]{20,}$/.test(value||""); }
-
-export default {
-  async fetch(request, env) {
-    const origin=request.headers.get("Origin");
-    const corsOrigin=origin===ALLOWED_ORIGIN ? ALLOWED_ORIGIN : "null";
-    if(request.method==="OPTIONS") return new Response(null,{status:204,headers:{
-      "access-control-allow-origin":corsOrigin,"access-control-allow-methods":"GET, POST, OPTIONS",
-      "access-control-allow-headers":"content-type, authorization","access-control-max-age":"86400"
-    }});
-    const url=new URL(request.url);
-    if(url.pathname==="/"||url.pathname==="/health")
-      return json({service:"Comment Finder API",status:"online",version:"0.2.0"},200,corsOrigin);
-    if(url.pathname==="/api/status")
-      return json({service:"Comment Finder API",version:"0.2.0",configured:{
-        YOUTUBE_API_KEY:Boolean(env.YOUTUBE_API_KEY),SUPABASE_SERVICE_ROLE_KEY:Boolean(env.SUPABASE_SERVICE_ROLE_KEY),
-        SUPABASE_URL:Boolean(env.SUPABASE_URL),ADMIN_API_TOKEN:Boolean(env.ADMIN_API_TOKEN)
-      },collection:"incremental collection engine not yet enabled"},200,corsOrigin);
-    if(url.pathname==="/api/connection-test") {
-      if(!await ready(env)) return json({ok:false,message:"Supabase接続設定が不足しています。"},503,corsOrigin);
-      try {
-        const r=await dbGet(env,"cf_channels?select=channel_id&limit=1");
-        if(!r.ok) return json({ok:false,supabase:"error",httpStatus:r.status,message:"Supabaseの読み取りに失敗しました。"},502,corsOrigin);
-        await r.body?.cancel();
-        return json({ok:true,worker:"online",supabase:"connected",database:"cf_channels read OK"},200,corsOrigin);
-      } catch { return json({ok:false,supabase:"unreachable",message:"Supabaseへの通信に失敗しました。"},502,corsOrigin); }
-    }
-    if(url.pathname==="/api/dashboard" && request.method==="GET") {
-      if(!await ready(env)) return json({ok:false,message:"Supabase未設定"},503,corsOrigin);
-      try {
-        const specs=[
-          ["channels","cf_channels?select=channel_id&consent_status=eq.verified"],
-          ["videos","cf_videos?select=video_id&published_at=gte."+encodeURIComponent(new Date(Date.now()-FIVE_YEARS_MS).toISOString())],
-          ["comments","cf_comments?select=comment_id"],
-          ["queuedJobs","cf_scan_jobs?select=id&status=eq.queued"],
-          ["runningJobs","cf_scan_jobs?select=id&status=eq.running"],
-          ["failedJobs","cf_scan_jobs?select=id&status=eq.failed"]
-        ];
-        const counts=await Promise.all(specs.map(async ([key,path])=>{
-          const r=await dbGet(env,path,{prefer:"count=exact",range:"0-0"});
-          if(!r.ok) throw new Error("dashboard query failed: "+key);
-          return [key,countFrom(r)];
-        }));
-        return json({ok:true,counts:Object.fromEntries(counts),updatedAt:new Date().toISOString()},200,corsOrigin);
-      } catch { return json({ok:false,message:"集計データを取得できませんでした。"},502,corsOrigin); }
-    }
-    if(url.pathname==="/api/search" && request.method==="GET") {
-      const authorId=(url.searchParams.get("authorChannelId")||"").trim();
-      if(!validChannelId(authorId)) return json({ok:false,message:"投稿者チャンネルIDの形式を確認してください。"},400,corsOrigin);
-      if(!await ready(env)) return json({ok:false,message:"Supabase未設定"},503,corsOrigin);
-      const limit=Math.min(100,Math.max(1,Number(url.searchParams.get("limit")||50)));
-      const query="cf_comments?select=comment_id,author_channel_id,author_display_name,comment_text,published_at,video_id,cf_videos!inner(title,channel_id,published_at,cf_channels!inner(consent_status))&author_channel_id=eq."+encodeURIComponent(authorId)+"&cf_videos.cf_channels.consent_status=eq.verified&order=published_at.desc&limit="+limit;
-      try {
-        const r=await dbGet(env,query);
-        if(!r.ok) return json({ok:false,message:"検索に失敗しました。",httpStatus:r.status},502,corsOrigin);
-        const items=await r.json();
-        return json({ok:true,authorChannelId:authorId,count:items.length,items:items.map(x=>({
-          commentId:x.comment_id,authorChannelId:x.author_channel_id,authorDisplayName:x.author_display_name,
-          commentText:x.comment_text,publishedAt:x.published_at,videoId:x.video_id,
-          videoTitle:x.cf_videos?.title||"",videoPublishedAt:x.cf_videos?.published_at||null,
-          videoUrl:"https://www.youtube.com/watch?v="+encodeURIComponent(x.video_id)
-        }))},200,corsOrigin);
-      } catch { return json({ok:false,message:"検索データを読み込めませんでした。"},502,corsOrigin); }
-    }
-    if(url.pathname==="/api/admin/scan" && request.method==="POST") {
-      if(!env.ADMIN_API_TOKEN) return json({ok:false,message:"ADMIN_API_TOKENが未設定です。Cloudflare Worker Secretに追加してください。"},503,corsOrigin);
-      if(request.headers.get("authorization")!=="Bearer "+env.ADMIN_API_TOKEN)
-        return json({ok:false,message:"管理者認証に失敗しました。"},401,corsOrigin);
-      if(!await ready(env)||!env.YOUTUBE_API_KEY) return json({ok:false,message:"YouTube APIまたはSupabaseの設定が不足しています。"},503,corsOrigin);
-      let body; try { body=await request.json(); } catch { return json({ok:false,message:"JSON形式が正しくありません。"},400,corsOrigin); }
-      const channelId=String(body.channelId||"").trim();
-      if(!validChannelId(channelId)) return json({ok:false,message:"チャンネルIDの形式を確認してください。"},400,corsOrigin);
-      try {
-        const check=await dbGet(env,"cf_channels?select=channel_id,consent_status&channel_id=eq."+encodeURIComponent(channelId)+"&limit=1");
-        if(!check.ok) throw new Error("channel lookup failed");
-        const rows=await check.json();
-        if(!rows.length||rows[0].consent_status!=="verified")
-          return json({ok:false,message:"このチャンネルは管理者による確認・承認が完了していません。"},403,corsOrigin);
-        const insert=await fetch(new URL("/rest/v1/cf_scan_jobs",env.SUPABASE_URL),{method:"POST",
-          headers:supabaseHeaders(env,{"content-type":"application/json",prefer:"return=representation"}),
-          body:JSON.stringify({channel_id:channelId,status:"queued",job_type:"channel_videos",items_processed:0})});
-        if(!insert.ok) throw new Error("job insert failed");
-        const job=(await insert.json())[0];
-        return json({ok:true,jobId:job.id,status:job.status,message:"収集ジョブをキューに追加しました。"},202,corsOrigin);
-      } catch { return json({ok:false,message:"収集ジョブを作成できませんでした。"},502,corsOrigin); }
-    }
-    return json({ok:false,message:"Not found"},404,corsOrigin);
-  }
-};
+async function processOne(e){if(!e.SUPABASE_URL||!e.SUPABASE_SERVICE_ROLE_KEY||!e.YOUTUBE_API_KEY)return{ok:false,error:"missing_secrets"};const r=await db(e,"cf_scan_jobs?select=id,channel_id,status,job_type,cursor,items_processed&status=eq.queued&order=created_at.asc&limit=1");if(!r.ok)throw Error("queue read failed");const jobs=await r.json();if(!jobs.length)return{ok:true,processed:false};const job=jobs[0];const claim=await fetch(new URL("/rest/v1/cf_scan_jobs?id=eq."+job.id+"&status=eq.queued",e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify({status:"running",started_at:new Date().toISOString()})});if(!claim.ok)throw Error("job claim failed");if(job.job_type==="channel_videos")await processChannelVideos(e,job);else if(job.job_type==="video_comments")await processVideoComments(e,job);else await patchJob(e,job.id,{status:"paused",error_code:"unsupported_job_type",error_message:"Unsupported job type",finished_at:new Date().toISOString()});return{ok:true,processed:true,jobId:job.id,jobType:job.job_type}}
+async function handle(request,env){const origin=request.headers.get("Origin"),cors=origin===ALLOWED_ORIGIN?ALLOWED_ORIGIN:"null",u=new URL(request.url);if(request.method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":cors,"access-control-allow-methods":"GET, POST, OPTIONS","access-control-allow-headers":"content-type, authorization","access-control-max-age":"86400"}});
+ if(u.pathname==="/"||u.pathname==="/health")return json({service:"Comment Finder API",status:"online",version:"0.3.0"},200,cors);
+ if(u.pathname==="/api/status")return json({service:"Comment Finder API",version:"0.3.0",configured:{YOUTUBE_API_KEY:!!env.YOUTUBE_API_KEY,SUPABASE_SERVICE_ROLE_KEY:!!env.SUPABASE_SERVICE_ROLE_KEY,SUPABASE_URL:!!env.SUPABASE_URL,ADMIN_API_TOKEN:!!env.ADMIN_API_TOKEN},collection:"scheduled incremental collection enabled"},200,cors);
+ if(u.pathname==="/api/connection-test"){try{const r=await db(env,"cf_channels?select=channel_id&limit=1");if(!r.ok)return json({ok:false,supabase:"error",httpStatus:r.status},502,cors);await r.body?.cancel();return json({ok:true,worker:"online",supabase:"connected"},200,cors)}catch{return json({ok:false,supabase:"unreachable"},502,cors)}}
+ if(u.pathname==="/api/dashboard"){try{const specs=[["channels","cf_channels?select=channel_id&consent_status=eq.verified"],["videos","cf_videos?select=video_id&published_at=gte."+encodeURIComponent(new Date(Date.now()-FIVE_YEARS_MS).toISOString())],["comments","cf_comments?select=comment_id"],["queuedJobs","cf_scan_jobs?select=id&status=eq.queued"],["runningJobs","cf_scan_jobs?select=id&status=eq.running"],["failedJobs","cf_scan_jobs?select=id&status=eq.failed"]];const pairs=await Promise.all(specs.map(async([k,p])=>{const r=await db(env,p,{prefer:"count=exact",range:"0-0"});if(!r.ok)throw Error(k);return[k,count(r)]}));return json({ok:true,counts:Object.fromEntries(pairs),updatedAt:new Date().toISOString()},200,cors)}catch{return json({ok:false,message:"集計データを取得できませんでした。"},502,cors)}}
+ if(u.pathname==="/api/search"){const id=(u.searchParams.get("authorChannelId")||"").trim();if(!valid(id))return json({ok:false,message:"投稿者チャンネルIDの形式を確認してください。"},400,cors);const limit=Math.min(100,Math.max(1,Number(u.searchParams.get("limit")||50))),q="cf_comments?select=comment_id,author_channel_id,author_display_name,comment_text,published_at,video_id,cf_videos!inner(title,channel_id,published_at,cf_channels!inner(consent_status))&author_channel_id=eq."+encodeURIComponent(id)+"&cf_videos.cf_channels.consent_status=eq.verified&order=published_at.desc&limit="+limit;try{const r=await db(env,q);if(!r.ok)return json({ok:false,message:"検索に失敗しました。",httpStatus:r.status},502,cors);const rows=await r.json();return json({ok:true,authorChannelId:id,count:rows.length,items:rows.map(x=>({commentId:x.comment_id,authorChannelId:x.author_channel_id,authorDisplayName:x.author_display_name,commentText:x.comment_text,publishedAt:x.published_at,videoId:x.video_id,videoTitle:x.cf_videos?.title||"",videoPublishedAt:x.cf_videos?.published_at||null,videoUrl:"https://www.youtube.com/watch?v="+encodeURIComponent(x.video_id)}))},200,cors)}catch{return json({ok:false,message:"検索データを読み込めませんでした。"},502,cors)}}
+ if(u.pathname==="/api/admin/scan"&&request.method==="POST"){if(!env.ADMIN_API_TOKEN)return json({ok:false,message:"ADMIN_API_TOKEN Secretが必要です。"},503,cors);if(request.headers.get("authorization")!=="Bearer "+env.ADMIN_API_TOKEN)return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);let b;try{b=await request.json()}catch{return json({ok:false,message:"JSON形式が正しくありません。"},400,cors)}const id=String(b.channelId||"").trim();if(!valid(id))return json({ok:false,message:"チャンネルIDの形式を確認してください。"},400,cors);try{const c=await db(env,"cf_channels?select=channel_id,consent_status&channel_id=eq."+encodeURIComponent(id)+"&limit=1");if(!c.ok)throw Error("lookup");const rows=await c.json();if(!rows.length||rows[0].consent_status!=="verified")return json({ok:false,message:"管理者確認・承認済みチャンネルのみ収集できます。"},403,cors);await createJob(env,{channel_id:id,status:"queued",job_type:"channel_videos",cursor:null,items_processed:0});return json({ok:true,message:"動画発見ジョブをキューに追加しました。"},202,cors)}catch{return json({ok:false,message:"収集ジョブを作成できませんでした。"},502,cors)}}
+ if(u.pathname==="/api/admin/run-once"&&request.method==="POST"){if(!env.ADMIN_API_TOKEN||request.headers.get("authorization")!=="Bearer "+env.ADMIN_API_TOKEN)return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);try{return json(await processOne(env),200,cors)}catch(e){return json({ok:false,message:"収集処理に失敗しました。",error:e.message},500,cors)}}
+ return json({ok:false,message:"Not found"},404,cors)}
+export default{fetch:handle,async scheduled(event,env,ctx){ctx.waitUntil(processOne(env).catch(async err=>{console.error("scheduled collection error",err.message)}))}};
