@@ -29,15 +29,32 @@ async function cacheAuthors(e,comments){
  const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))];
  for(let i=0;i<ids.length;i+=50){
   const batch=ids.slice(i,i+50);
-  const known=await db(e,"cf_authors?select=channel_id,handle,fetched_at&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
+  const known=await db(e,"cf_authors?select=channel_id,handle,display_name,fetched_at&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
   if(!known.ok)throw Error("author_cache_lookup_failed:"+known.status);
-  const knownRows=await known.json();const knownMap=new Map(knownRows.map(x=>[x.channel_id,x]));const refreshBefore=Date.now()-30*24*60*60*1000;
-  const missing=batch.filter(id=>{const a=knownMap.get(id);return !a||(!a.handle&&Date.parse(a.fetched_at||0)<refreshBefore)});
+  const knownRows=await known.json();const knownMap=new Map(knownRows.map(x=>[x.channel_id,x]));const refreshBefore=Date.now()-7*24*60*60*1000;
+  const missing=batch.filter(id=>{const a=knownMap.get(id);return !a||Date.parse(a.fetched_at||0)<refreshBefore});
   if(!missing.length)continue;
   const details=await yt(e,"channels",{part:"snippet",id:missing.join(","),maxResults:50});
-  const rows=(details.items||[]).map(ch=>({channel_id:ch.id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:new Date().toISOString(),updated_at:new Date().toISOString()}));
+  const now=new Date().toISOString();
+  const rows=missing.map(id=>{const old=knownMap.get(id);return{channel_id:id,handle:old?.handle||null,display_name:old?.display_name||null,fetched_at:now,updated_at:now}});
   await upsert(e,"cf_authors",rows,"channel_id");
+  const byId=new Map((details.items||[]).map(ch=>[ch.id,ch]));
+  const refreshed=missing.filter(id=>byId.has(id)).map(id=>{const ch=byId.get(id);return{channel_id:id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:now,updated_at:now}});
+  await upsert(e,"cf_authors",refreshed,"channel_id");
  }
+}
+async function refreshAuthorBatch(e){
+ const cutoff=new Date(Date.now()-7*24*60*60*1000).toISOString();
+ const r=await db(e,"cf_authors?select=channel_id,handle,display_name,fetched_at&fetched_at=lt."+encodeURIComponent(cutoff)+"&order=fetched_at.asc&limit=50");
+ if(!r.ok)throw Error("author_refresh_queue_failed:"+r.status);
+ const authors=await r.json();if(!authors.length)return{checked:0,updated:0};
+ const ids=authors.map(x=>x.channel_id);const now=new Date().toISOString();
+ await upsert(e,"cf_authors",authors.map(a=>({channel_id:a.channel_id,handle:a.handle||null,display_name:a.display_name||null,fetched_at:now,updated_at:now})),"channel_id");
+ const details=await yt(e,"channels",{part:"snippet",id:ids.join(","),maxResults:50});
+ const byId=new Map((details.items||[]).map(ch=>[ch.id,ch]));
+ const rows=ids.filter(id=>byId.has(id)).map(id=>{const ch=byId.get(id);return{channel_id:id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:now,updated_at:now}});
+ await upsert(e,"cf_authors",rows,"channel_id");
+ return{checked:ids.length,updated:rows.length,unavailable:ids.length-rows.length};
 }
 async function processVideoComments(e,job){let state={};try{state=JSON.parse(job.cursor||"{}")}catch{}const videoId=state.videoId;if(!videoId)throw Error("missing_video_id");
  const v=await db(e,"cf_videos?select=video_id,published_at,language_code,channel_id&video_id=eq."+encodeURIComponent(videoId)+"&limit=1");if(!v.ok)throw Error("video_lookup_failed");const videos=await v.json();if(!videos.length||videos[0].language_code!=="ja"||Date.parse(videos[0].published_at)<Date.now()-FIVE_YEARS_MS){await patchJob(e,job.id,{status:"paused",error_code:"video_out_of_scope",error_message:"Video is outside the five-year Japanese-language collection scope",finished_at:new Date().toISOString()});return}
@@ -63,7 +80,9 @@ async function handle(request,env){const cors="*",u=new URL(request.url);if(requ
   const rawHandle=(u.searchParams.get("authorHandle")||"").trim().replace(/^@/,"").toLowerCase();
   const match=(u.searchParams.get("match")||"partial")==="exact"?"exact":"partial";
   if(!valid(id)&&!(/^[A-Za-z0-9._-]{1,100}$/.test(rawHandle)))return json({ok:false,message:"チャンネルIDまたは@ハンドルを入力してください。"},400,cors);
-  const limit=Math.min(100,Math.max(1,Number(u.searchParams.get("limit")||50)));
+  const perPage=Math.min(100,Math.max(1,Number(u.searchParams.get("perPage")||20)));
+  const page=Math.min(100000,Math.max(1,Number(u.searchParams.get("page")||1)));
+  const offset=(page-1)*perPage;
   try{
    let ids=[];
    if(valid(id))ids=[id];
@@ -73,14 +92,20 @@ async function handle(request,env){const cors="*",u=new URL(request.url);if(requ
     if(!ar.ok)throw Error("author_handle_lookup_failed:"+ar.status);
     ids=(await ar.json()).map(x=>x.channel_id);
    }
-   if(!ids.length)return json({ok:true,authorChannelId:id||null,authorHandle:rawHandle||null,match,count:0,items:[]},200,cors);
+   if(!ids.length)return json({ok:true,authorChannelId:id||null,authorHandle:rawHandle||null,match,page,perPage,totalCount:0,totalPages:0,count:0,items:[]},200,cors);
    const authorMap=new Map();
    const authorRows=await db(env,"cf_authors?select=channel_id,handle,display_name&channel_id=in.("+ids.map(encodeURIComponent).join(",")+")");
    if(authorRows.ok)for(const a of await authorRows.json())authorMap.set(a.channel_id,a);
-   const q="cf_comments?select=comment_id,author_channel_id,author_display_name,comment_text,published_at,video_id,cf_videos!inner(title,channel_id,published_at,cf_channels!inner(consent_status))&author_channel_id=in.("+ids.map(encodeURIComponent).join(",")+")&cf_videos.cf_channels.consent_status=eq.verified&order=published_at.desc&limit="+limit;
-   const r=await db(env,q);if(!r.ok)return json({ok:false,message:"検索に失敗しました。",httpStatus:r.status},502,cors);
-   const rows=await r.json();
-   return json({ok:true,authorChannelId:id||null,authorHandle:rawHandle||null,match,count:rows.length,items:rows.map(x=>{const a=authorMap.get(x.author_channel_id)||{};return{commentId:x.comment_id,authorChannelId:x.author_channel_id,authorDisplayName:x.author_display_name||a.display_name||null,authorHandle:a.handle||null,commentText:x.comment_text,publishedAt:x.published_at,videoId:x.video_id,videoTitle:x.cf_videos?.title||"",videoPublishedAt:x.cf_videos?.published_at||null,videoUrl:"https://www.youtube.com/watch?v="+encodeURIComponent(x.video_id)}})},200,cors);
+   const q="cf_comments?select=comment_id,author_channel_id,author_display_name,comment_text,published_at,video_id,cf_videos!inner(title,channel_id,published_at,cf_channels!inner(consent_status))&author_channel_id=in.("+ids.map(encodeURIComponent).join(",")+")&cf_videos.cf_channels.consent_status=eq.verified&order=published_at.desc&limit="+perPage+"&offset="+offset;
+   const r=await db(env,q,{prefer:"count=exact",range:offset+"-"+(offset+perPage-1)});
+   if(!r.ok)return json({ok:false,message:"検索に失敗しました。",httpStatus:r.status},502,cors);
+   const rows=await r.json();const totalCount=count(r)??rows.length;const pageIds=[...new Set(rows.map(x=>x.author_channel_id).filter(Boolean))];const countMap=new Map();
+   if(pageIds.length){
+    const cr=await db(env,"cf_author_comment_counts?select=author_channel_id,comment_count&author_channel_id=in.("+pageIds.map(encodeURIComponent).join(",")+")");
+    if(!cr.ok)throw Error("author_comment_count_lookup_failed:"+cr.status);
+    for(const x of await cr.json())countMap.set(x.author_channel_id,Number(x.comment_count)||0);
+   }
+   return json({ok:true,authorChannelId:id||null,authorHandle:rawHandle||null,match,page,perPage,totalCount,totalPages:Math.ceil(totalCount/perPage),count:totalCount,items:rows.map(x=>{const a=authorMap.get(x.author_channel_id)||{};return{commentId:x.comment_id,authorChannelId:x.author_channel_id,authorDisplayName:x.author_display_name||a.display_name||null,authorHandle:a.handle||null,authorCommentCount:countMap.get(x.author_channel_id)||0,authorChannelUrl:x.author_channel_id?"https://www.youtube.com/channel/"+encodeURIComponent(x.author_channel_id):null,commentText:x.comment_text,publishedAt:x.published_at,videoId:x.video_id,videoTitle:x.cf_videos?.title||"",videoPublishedAt:x.cf_videos?.published_at||null,videoUrl:"https://www.youtube.com/watch?v="+encodeURIComponent(x.video_id)}})},200,cors);
   }catch(err){return json({ok:false,message:"検索データを読み込めませんでした。",detail:err.message},502,cors)}
  }
  if(u.pathname==="/api/channel-search"&&request.method==="GET"){const q=(u.searchParams.get("q")||"").trim().slice(0,100);if(q.length<2)return json({ok:false,message:"検索語は2文字以上で入力してください。"},400,cors);try{const registered=new Set();for(let offset=0;offset<10000;offset+=1000){const rr=await db(env,"cf_channels?select=channel_id&order=channel_id.asc",{range:offset+"-"+(offset+999)});if(!rr.ok)throw Error("registered_channels_lookup_failed:"+rr.status);const rows=await rr.json();for(const row of rows)registered.add(row.channel_id);if(rows.length<1000)break;}const found=new Map();let pageToken;for(let pageNo=0;pageNo<3&&found.size<25;pageNo++){const page=await yt(env,"search",{part:"snippet",type:"channel",q,maxResults:25,order:"relevance",regionCode:"JP",relevanceLanguage:"ja",pageToken});for(const x of page.items||[]){const id=x.id?.channelId||"";if(!id||registered.has(id)||found.has(id))continue;found.set(id,{channelId:id,title:x.snippet?.title||"",description:x.snippet?.description||"",customUrl:x.snippet?.customUrl||"",thumbnail:x.snippet?.thumbnails?.medium?.url||x.snippet?.thumbnails?.default?.url||"",channelUrl:"https://www.youtube.com/channel/"+encodeURIComponent(id)});}pageToken=page.nextPageToken;if(!pageToken)break;}const items=[...found.values()].slice(0,25);return json({ok:true,query:q,count:items.length,registeredExcluded:registered.size,items,notice:"登録済みチャンネルは除外済みです。表示候補は公開情報の検索結果であり、収集許可を示すものではありません。"},200,cors)}catch(err){return json({ok:false,message:"YouTubeチャンネル検索に失敗しました。",detail:err.apiMessage||err.message},502,cors)}}
@@ -90,4 +115,4 @@ async function handle(request,env){const cors="*",u=new URL(request.url);if(requ
  if(u.pathname==="/api/admin/scan"&&request.method==="POST"){if(!env.ADMIN_API_TOKEN)return json({ok:false,message:"ADMIN_API_TOKEN Secretが必要です。"},503,cors);if(request.headers.get("authorization")!=="Bearer "+env.ADMIN_API_TOKEN)return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);let b;try{b=await request.json()}catch{return json({ok:false,message:"JSON形式が正しくありません。"},400,cors)}const id=String(b.channelId||"").trim();if(!valid(id))return json({ok:false,message:"チャンネルIDの形式を確認してください。"},400,cors);try{const c=await db(env,"cf_channels?select=channel_id,consent_status&channel_id=eq."+encodeURIComponent(id)+"&limit=1");if(!c.ok)throw Error("lookup");const rows=await c.json();if(!rows.length||rows[0].consent_status!=="verified")return json({ok:false,message:"管理者確認・承認済みチャンネルのみ収集できます。"},403,cors);await createJob(env,{channel_id:id,status:"queued",job_type:"channel_videos",cursor:null,items_processed:0});return json({ok:true,message:"動画発見ジョブをキューに追加しました。"},202,cors)}catch{return json({ok:false,message:"収集ジョブを作成できませんでした。"},502,cors)}}
  if(u.pathname==="/api/admin/run-once"&&request.method==="POST"){if(!env.ADMIN_API_TOKEN||request.headers.get("authorization")!=="Bearer "+env.ADMIN_API_TOKEN)return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);try{return json(await processOne(env),200,cors)}catch(e){return json({ok:false,message:"収集処理に失敗しました。",error:e.message},500,cors)}}
  return json({ok:false,message:"Not found"},404,cors)}
-export default{fetch:handle,async scheduled(event,env,ctx){ctx.waitUntil((async()=>{for(let i=0;i<10;i++){try{const result=await processOne(env);if(!result.processed)break;}catch(err){console.error("scheduled collection error",err.message);break;}}})())}};
+export default{fetch:handle,async scheduled(event,env,ctx){ctx.waitUntil((async()=>{const now=new Date();if(now.getUTCHours()===3&&now.getUTCMinutes()<15){try{const refreshed=await refreshAuthorBatch(env);console.log("daily author handle refresh",JSON.stringify(refreshed));}catch(err){console.error("daily author handle refresh failed",err.message)}}for(let i=0;i<10;i++){try{const result=await processOne(env);if(!result.processed)break;}catch(err){console.error("scheduled collection error",err.message);break;}}})())}};
