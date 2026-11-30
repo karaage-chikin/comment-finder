@@ -1,0 +1,13 @@
+name = "comment-finder-api"
+main = "worker/worker.js"
+compatibility_date = "2026-11-30"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
