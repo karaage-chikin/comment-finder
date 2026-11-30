@@ -1,6 +1,6 @@
 # Comment Finder
 
-保存済みYouTube公開コメントを投稿者チャンネルIDで検索するWebアプリです。
+許可確認済みチャンネルから保存したYouTube公開コメントを検索・一覧表示するWebアプリです。トップページと保存コメント一覧（comments.html）は別ページです。
 
 ## 自動収集エンジン
 
@@ -21,13 +21,21 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 - GET /api/status
 - GET /api/connection-test
 - GET /api/dashboard
-- GET /api/search?authorChannelId=UC...
+- GET /api/search?authorChannelId=UC...（投稿者別検索・ページング）
+- GET /api/comments?page=1&perPage=50&q=...（保存コメント一覧・ページング）
 - POST /api/admin/register-channel (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC...","displayName":"...","permissionConfirmed":true}; only owner/explicitly consented channels)
 - POST /api/admin/scan (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC..."})
 - POST /api/admin/run-once (Authorization: Bearer ADMIN_API_TOKEN)
+
+## Security notes
+- APIのCORSはGitHub PagesのOriginに限定します。
+- 管理者キーはブラウザのメモリ内だけに保持し、sessionStorage/localStorageには保存しません。
+- YouTubeチャンネル候補検索は管理者認証必須です。
+- 一般検索・一覧APIにはWorker isolate内の簡易レート制限を設けています。これは分散環境全体を横断する厳密な制限ではないため、本番ではCloudflare側のRate Limitingルールも併用してください。
+- Supabase Service Role KeyはWorker Secret内にのみ保持し、ブラウザへは公開しません。
 
 ## Secrets
 Cloudflare Worker Secrets: YOUTUBE_API_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, ADMIN_API_TOKEN. ADMIN_API_TOKENは新しいランダムSecretとしてCloudflare側に設定し、ブラウザ/GitHubには絶対に置かないでください。
 
 ## Deploy
-`wrangler deploy`。Cronは15分間隔です。GitHub Pagesはリポジトリ設定でmain / rootを公開対象にしてください。
+`wrangler deploy`。Cronは15分間隔です。ハンドル再取得は毎日12:00 JSTごろ、最大50人ずつ実行します。GitHub Pagesはリポジトリ設定でmain / rootを公開対象にしてください。
