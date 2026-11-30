@@ -3,8 +3,8 @@ const API=window.COMMENT_FINDER_API;
 const $=s=>document.querySelector(s);
 let adminToken="";
 function getAdminToken(){return adminToken;}
-function refreshAdminLoginUI(){const loggedIn=!!getAdminToken();$("#admin-login-key").hidden=loggedIn;$("#admin-login-button").hidden=loggedIn;$("#admin-logout-button").hidden=!loggedIn;$("#admin-login-status").textContent=loggedIn?"管理者ログイン中（このタブのセッション内）":"ログインしていません。";}
-$("#admin-login-button").addEventListener("click",()=>{const key=$("#admin-login-key").value.trim();if(!key){$("#admin-login-status").textContent="ログインキーを入力してください。";return}try{sessionStorage.setItem(ADMIN_SESSION_KEY,key);adminToken=key;$("#admin-login-key").value="";refreshAdminLoginUI();$("#admin-login-status").textContent="ログイン情報をこのタブに保存しました。認証キーが正しいかは、最初の管理者操作時にサーバーで確認されます。";}catch{$("#admin-login-status").textContent="このブラウザではセッション保存が使えません。";}});
+function refreshAdminLoginUI(){const loggedIn=!!getAdminToken();$("#admin-login-key").hidden=loggedIn;$("#admin-login-button").hidden=loggedIn;$("#admin-logout-button").hidden=!loggedIn;$("#admin-login-status").textContent=loggedIn?"管理者ログイン中（このページを開いている間だけ保持）":"ログインしていません。";}
+$("#admin-login-button").addEventListener("click",()=>{const key=$("#admin-login-key").value.trim();if(!key){$("#admin-login-status").textContent="ログインキーを入力してください。";return}adminToken=key;$("#admin-login-key").value="";refreshAdminLoginUI();$("#admin-login-status").textContent="ログインキーをページのメモリに保持しました。正しいキーかは管理者操作時にサーバーで確認されます。";});
 $("#admin-logout-button").addEventListener("click",()=>{adminToken="";refreshAdminLoginUI();});
 refreshAdminLoginUI();
 async function get(path,options={}){const r=await fetch(API+path,options);const d=await r.json();if(!r.ok)throw new Error(d.message||"APIエラー");return d}
