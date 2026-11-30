@@ -1,0 +1,1 @@
+window.COMMENT_FINDER_API="https://comment-finder-api.karaage-chikin-029.workers.dev";
