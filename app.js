@@ -4,7 +4,7 @@ const $=s=>document.querySelector(s);
 let adminToken="";
 function getAdminToken(){return adminToken;}
 function refreshAdminLoginUI(){const loggedIn=!!getAdminToken();$("#admin-login-key").hidden=loggedIn;$("#admin-login-button").hidden=loggedIn;$("#admin-logout-button").hidden=!loggedIn;$("#admin-login-status").textContent=loggedIn?"管理者ログイン中（このページを開いている間だけ保持）":"ログインしていません。";}
-$("#admin-login-button").addEventListener("click",()=>{const key=$("#admin-login-key").value.trim();if(!key){$("#admin-login-status").textContent="ログインキーを入力してください。";return}adminToken=key;$("#admin-login-key").value="";refreshAdminLoginUI();$("#admin-login-status").textContent="ログインキーをページのメモリに保持しました。正しいキーかは管理者操作時にサーバーで確認されます。";});
+$("#admin-login-button").addEventListener("click",()=>{const key=$("#admin-login-key").value.trim();if(!key){$("#admin-login-status").textContent="ログインキーを入力してください。";return}adminToken=key;$("#admin-login-key").value="";refreshAdminLoginUI();loadFailedJobs();$("#admin-login-status").textContent="ログインキーをページのメモリに保持しました。正しいキーかは管理者操作時にサーバーで確認されます。";});
 $("#admin-logout-button").addEventListener("click",()=>{adminToken="";refreshAdminLoginUI();});
 refreshAdminLoginUI();
 async function get(path,options={}){const r=await fetch(API+path,options);const d=await r.json();if(!r.ok)throw new Error(d.message||"APIエラー");return d}
@@ -20,4 +20,20 @@ async function registerFoundChannels(){const token=getAdminToken();const status=
 document.querySelector("#batch-approve-button").addEventListener("click",()=>{document.querySelector("#batch-permission-confirm").checked=true;document.querySelectorAll("#channel-search-results article input[type=checkbox]").forEach(input=>{input.checked=true});document.querySelector("#batch-register-status").textContent="一括承認の確認にチェックを入れました。登録・収集を開始する場合は、下のボタンを押してください。";});
 document.querySelector("#batch-register-button").addEventListener("click",registerFoundChannels);
 
+
+async function loadFailedJobs(){
+ const list=$("#failed-jobs-list");if(!list)return;list.replaceChildren();
+ const token=getAdminToken();if(!token){list.textContent="管理者ログインしてください。";return}
+ list.textContent="失敗ジョブを読み込み中…";
+ try{const d=await get("/api/admin/failed-jobs",{headers:{authorization:"Bearer "+token}});list.replaceChildren();
+  if(!d.items?.length){list.textContent="再試行が必要な失敗ジョブはありません。";return}
+  for(const job of d.items){const card=document.createElement("article"),title=document.createElement("b"),meta=document.createElement("p"),err=document.createElement("small"),btn=document.createElement("button"),status=document.createElement("div");
+   title.textContent=job.videoTitle||job.channelName;meta.textContent=job.channelName+" · "+(job.jobType==="video_comments"?"動画コメント取得":"チャンネル動画一覧取得")+" · "+job.createdAt;
+   err.textContent=(job.errorCode||"error")+"："+(job.errorMessage||"詳細なし");btn.type="button";btn.textContent="このジョブを再試行";status.className="status";
+   btn.addEventListener("click",async()=>{btn.disabled=true;status.textContent="再試行キューに登録中…";try{const r=await fetch(API+"/api/admin/retry-failed",{method:"POST",headers:{"content-type":"application/json","authorization":"Bearer "+getAdminToken()},body:JSON.stringify({jobId:job.jobId})});const x=await r.json();if(!r.ok)throw Error(x.message||"再試行失敗");status.textContent=x.message;btn.textContent="キュー登録済み";loadDashboard();}catch(e){status.textContent="エラー："+e.message;btn.disabled=false}});
+   card.append(title,meta,err,document.createElement("br"),btn,status);list.append(card);
+  }
+ }catch(e){list.textContent="失敗一覧を取得できません："+e.message}
+}
+$("#failed-refresh")?.addEventListener("click",loadFailedJobs);
 loadDashboard();loadConnection();setInterval(loadDashboard,120000);
