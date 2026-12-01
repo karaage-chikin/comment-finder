@@ -1,5 +1,5 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
-const APP_VERSION="0.5.2";
+const APP_VERSION="0.5.3";
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
 const COLLECTION_YEARS=5;const RATE_BUCKETS=new Map();const REGISTERED_CACHE={at:0,ids:new Set()};const DASHBOARD_CACHE={at:0,value:null};
 function cutoffDate(){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()-COLLECTION_YEARS);return d;}
@@ -82,7 +82,7 @@ async function scheduleCommentRefreshes(e){
  const activeIds=new Set();for(const j of await active.json()){try{const c=JSON.parse(j.cursor||"{}");if(c.videoId)activeIds.add(c.videoId)}catch{}}
  const pending=await db(e,"cf_scan_jobs?select=id&status=eq.queued");if(!pending.ok)throw Error("refresh_queue_size_lookup_failed");if((await pending.json()).length>=100)return{queued:0,reason:"queue_backlog"};
  const candidates=await db(e,"cf_videos?select=video_id,channel_id,comments_checked_at,cf_channels!inner(consent_status)&cf_channels.consent_status=eq.verified&published_at=gte."+encodeURIComponent(cutoffDate().toISOString())+"&comments_checked_at=lt."+encodeURIComponent(cutoff)+"&next_page_token=is.null&order=comments_checked_at.asc&limit=100");if(!candidates.ok)throw Error("refresh_candidate_lookup_failed");
- const rows=(await candidates.json()).filter(v=>!activeIds.has(v.video_id)).slice(0,5).map(v=>({channel_id:v.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.video_id,pageToken:null,refresh:true}),items_processed:0}));
+ const rows=(await candidates.json()).filter(v=>!activeIds.has(v.video_id)).slice(0,2).map(v=>({channel_id:v.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.video_id,pageToken:null,refresh:true}),items_processed:0}));
  if(rows.length){const r=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(rows),signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("refresh jobs insert failed:"+r.status+" "+(await r.text()).slice(0,200));}
  return{queued:rows.length,checkedCandidates:candidates.headers.get("content-range")||null};
 }
