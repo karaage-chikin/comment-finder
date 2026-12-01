@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://comment-finder-api.karaage-chikin-029.workers.dev; img-src 'self' data: https:; object-src 'none'; base-uri 'self'"><title>分析ダッシュボード · Comment Finder</title><link rel="stylesheet" href="analytics.css"></head><body><main>
+<div class="brand">COMMENT FINDER · ANALYTICS</div><h1>分析ダッシュボード</h1>
+<p class="muted">承認済みチャンネルから保存したコメントと収集ジョブを集計します。</p>
+<nav><a href="index.html">トップページ</a><a href="comments.html">保存コメント一覧</a></nav>
+<section class="panel controls"><div><label for="days">集計期間</label><select id="days"><option value="7">過去7日</option><option value="30" selected>過去30日</option><option value="90">過去90日</option><option value="365">過去365日</option></select></div><button id="refresh" type="button">更新</button><span id="updated" class="muted">読み込み中…</span></section>
+<section class="grid" aria-label="収集進捗">
+<div class="metric"><span>動画取得完了</span><strong id="videos-completed">—</strong><small id="videos-total">—</small></div>
+<div class="metric"><span>未完了動画</span><strong id="videos-remaining">—</strong><small>未取得・続きあり</small></div>
+<div class="metric"><span>保存コメント</span><strong id="comments-total">—</strong><small>承認済みチャンネル分</small></div>
+<div class="metric"><span>投稿者数</span><strong id="authors-total">—</strong><small>チャンネルID単位</small></div>
+<div class="metric"><span>収集待ちジョブ</span><strong id="queued-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>実行中ジョブ</span><strong id="running-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>失敗ジョブ</span><strong id="failed-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>コメント取得待ち</span><strong id="queued-comment-jobs">—</strong><small>動画コメントジョブ</small></div>
+</section>
+<section class="panel"><h2>収集進捗・速度</h2><div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div><p id="progress-label" class="muted">—</p><div class="speed-grid"><div><span>コメント取得速度</span><strong id="comments-speed">—</strong><small>件 / 分（直近60分）</small></div><div><span>完了ジョブ速度</span><strong id="jobs-speed">—</strong><small>件 / 分（直近60分）</small></div><div><span>終了予定時刻</span><strong id="eta">計測中</strong><small id="eta-note">完了履歴から推定</small></div></div></section>
+<section class="grid-two">
+<div class="panel"><h2>コメント数の推移</h2><p class="muted">コメント投稿日を日別に集計</p><div id="comment-trend" class="bars"></div></div>
+<div class="panel"><h2>日別の収集履歴</h2><p class="muted">完了した動画コメント取得ジョブ・保存件数</p><div id="collection-daily" class="bars"></div></div>
+</section>
+<section class="panel"><h2>週別の収集履歴</h2><div id="collection-weekly" class="bars"></div></section>
+<section class="grid-two">
+<div class="panel"><h2>よく使われる語句</h2><p class="muted">日本語は形態素解析ではなく文字列単位の簡易抽出です。単語境界の精度には限界があります。</p><ol id="words" class="rank-list"></ol></div>
+<div class="panel"><h2>コメント投稿数ランキング</h2><ol id="authors" class="rank-list"></ol></div>
+</section>
+<section class="panel"><h2>動画別コメント数ランキング</h2><ol id="videos" class="rank-list"></ol></section>
+<section class="panel"><h2>キーワード出現回数</h2><form id="keyword-form" class="controls"><div><label for="keyword">キーワード</label><input id="keyword" maxlength="100" placeholder="例：建築、統合版、Minecraft"></div><button type="submit">調べる</button><strong id="keyword-count">—</strong></form></section>
+<section class="panel"><h2>チャンネルごとの収集進捗</h2><p class="muted">上位100チャンネルを未完了動画数の多い順に表示</p><div id="channels" class="channel-progress"></div></section>
+<section class="panel"><h2>データベース使用容量</h2><div class="storage-grid"><div><span>DB全体</span><strong id="db-size">—</strong></div><div><span>コメントテーブル</span><strong id="comments-size">—</strong></div><div><span>動画テーブル</span><strong id="videos-size">—</strong></div><div><span>収集ジョブテーブル</span><strong id="jobs-size">—</strong></div></div><p class="muted">DB全体はPostgreSQLのデータベースサイズです。ディスク全体の使用量やWAL容量とは異なります。</p></section>
+<footer>Comment Finder · 集計は保存済みデータに基づきます。コメントの内容は保存時点の情報です。</footer>
+</main><script src="config.js"></script><script src="analytics.js"></script></body></html>
