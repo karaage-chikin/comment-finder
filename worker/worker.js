@@ -1,5 +1,5 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
-const APP_VERSION="0.5.6";
+const APP_VERSION="0.5.7";
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
 const COLLECTION_YEARS=5;const RATE_BUCKETS=new Map();const REGISTERED_CACHE={at:0,ids:new Set()};const DASHBOARD_CACHE={at:0,value:null};
 function cutoffDate(){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()-COLLECTION_YEARS);return d;}
@@ -23,10 +23,11 @@ async function processChannelVideos(e,job){let state={};try{state=job.cursor?JSO
  if(!playlist){const c=await yt(e,"channels",{part:"contentDetails",id:job.channel_id,maxResults:1});playlist=c.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;if(!playlist){await patchJob(e,job.id,{status:JOB_STATUS.FAILED,error_code:"uploads_playlist_missing",error_message:"Uploads playlist not found",finished_at:new Date().toISOString()});return} }
  const page=await yt(e,"playlistItems",{part:"contentDetails",playlistId:playlist,maxResults:50,pageToken});
  const ids=(page.items||[]).map(x=>x.contentDetails?.videoId).filter(Boolean);
- if(ids.length){const details=await yt(e,"videos",{part:"snippet",id:ids.join(","),maxResults:50});const eligible=(details.items||[]).filter(v=>inCollectionWindow(v.snippet?.publishedAt)&&japaneseVideo(v.snippet||{})==="ja");
-  const rows=eligible.map(v=>({video_id:v.id,channel_id:job.channel_id,title:v.snippet.title||"",published_at:v.snippet.publishedAt,language_code:"ja",language_source:(v.snippet.defaultLanguage||v.snippet.defaultAudioLanguage)?"youtube_metadata":"title_description_heuristic",language_checked_at:new Date().toISOString()}));
+ if(ids.length){const details=await yt(e,"videos",{part:"snippet,statistics",id:ids.join(","),maxResults:50});const eligible=(details.items||[]).filter(v=>inCollectionWindow(v.snippet?.publishedAt)&&japaneseVideo(v.snippet||{})==="ja");
+  const checkedAt=new Date().toISOString();const commentEligible=eligible.filter(v=>String(v.statistics?.commentCount??"")!=="0");
+  const rows=eligible.map(v=>({video_id:v.id,channel_id:job.channel_id,title:v.snippet.title||"",published_at:v.snippet.publishedAt,language_code:"ja",language_source:(v.snippet.defaultLanguage||v.snippet.defaultAudioLanguage)?"youtube_metadata":"title_description_heuristic",language_checked_at:checkedAt,...(String(v.statistics?.commentCount??"")==="0"?{comments_checked_at:checkedAt}: {})}));
   await upsert(e,"cf_videos",rows,"video_id");
-  if(eligible.length){const jobs=eligible.map(v=>({channel_id:job.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.id,pageToken:null}),items_processed:0}));const jr=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(jobs)});if(!jr.ok)throw Error("bulk job insert failed: "+jr.status+" "+(await jr.text()).slice(0,300));}
+  if(commentEligible.length){const jobs=commentEligible.map(v=>({channel_id:job.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.id,pageToken:null}),items_processed:0}));const jr=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(jobs)});if(!jr.ok)throw Error("bulk job insert failed: "+jr.status+" "+(await jr.text()).slice(0,300));}
  }
  const next=page.nextPageToken||null;
  if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({playlistId:playlist,pageToken:next}),items_processed:(job.items_processed||0)+ids.length,error_code:null,error_message:null});
@@ -35,13 +36,13 @@ async function processChannelVideos(e,job){let state={};try{state=job.cursor?JSO
 function extractHandle(customUrl){const raw=String(customUrl||"").trim();const m=raw.match(/@([A-Za-z0-9._-]+)/);return m?m[1].toLowerCase():null}
 async function cacheAuthors(e,comments){
  const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))];
- for(let i=0;i<ids.length;i+=50){
-  const batch=ids.slice(i,i+50);
+ const batches=[];for(let i=0;i<ids.length;i+=50)batches.push(ids.slice(i,i+50));
+ await Promise.all(batches.map(async batch=>{
   const known=await db(e,"cf_authors?select=channel_id,handle,display_name,fetched_at&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
   if(!known.ok)throw Error("author_cache_lookup_failed:"+known.status);
   const knownRows=await known.json();const knownMap=new Map(knownRows.map(x=>[x.channel_id,x]));
   const missing=batch.filter(id=>{const a=knownMap.get(id);const age=Date.now()-Date.parse(a?.fetched_at||0);return !a||age>(a.handle?30:7)*86400000});
-  if(!missing.length)continue;
+  if(!missing.length)return;
   const details=await yt(e,"channels",{part:"snippet",id:missing.join(","),maxResults:50});
   const now=new Date().toISOString();
   const rows=missing.map(id=>{const old=knownMap.get(id);return{channel_id:id,handle:old?.handle||null,display_name:old?.display_name||null,fetched_at:now,updated_at:now}});
@@ -49,7 +50,7 @@ async function cacheAuthors(e,comments){
   const byId=new Map((details.items||[]).map(ch=>[ch.id,ch]));
   const refreshed=missing.filter(id=>byId.has(id)).map(id=>{const ch=byId.get(id);return{channel_id:id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:now,updated_at:now}});
   await upsert(e,"cf_authors",refreshed,"channel_id");
- }
+ }));
 }
 async function refreshAuthorBatch(e){
  const c7=new Date(Date.now()-7*86400000).toISOString(),c30=new Date(Date.now()-30*86400000).toISOString();
@@ -71,7 +72,7 @@ async function processVideoComments(e,job){let state={};try{state=JSON.parse(job
  const rows=[];let reachedKnownBoundary=false;for(const thread of page.items||[]){const top=thread.snippet?.topLevelComment;if(top){const s=top.snippet||{};rows.push({comment_id:top.id,video_id:videoId,author_channel_id:s.authorChannelId?.value||null,author_display_name:s.authorDisplayName||null,comment_text:s.textOriginal||s.textDisplay||"",published_at:s.publishedAt||null,updated_at:s.updatedAt||null,source:"youtube_data_api"});if(state.refresh&&state.stopBefore&&s.publishedAt&&Date.parse(s.publishedAt)<=Date.parse(state.stopBefore))reachedKnownBoundary=true;}
   for(const reply of thread.replies?.comments||[]){const s=reply.snippet||{};rows.push({comment_id:reply.id,video_id:videoId,author_channel_id:s.authorChannelId?.value||null,author_display_name:s.authorDisplayName||null,comment_text:s.textOriginal||s.textDisplay||"",published_at:s.publishedAt||null,updated_at:s.updatedAt||null,source:"youtube_data_api"});}
  }
- try{await cacheAuthors(e,rows)}catch(authorErr){console.error("author handle cache failed",authorErr.message)}await upsert(e,"cf_comments",rows,"comment_id");const next=reachedKnownBoundary?null:(page.nextPageToken||null);
+ const authorTask=cacheAuthors(e,rows).catch(authorErr=>{console.error("author handle cache failed",JSON.stringify({videoId,message:authorErr.message}));});await Promise.all([authorTask,upsert(e,"cf_comments",rows,"comment_id")]);const next=reachedKnownBoundary?null:(page.nextPageToken||null);
  const videoPatch=await fetch(new URL("/rest/v1/cf_videos?video_id=eq."+encodeURIComponent(videoId),e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify({comments_checked_at:new Date().toISOString(),next_page_token:next}),signal:AbortSignal.timeout(12000)});if(!videoPatch.ok)throw Error("video cursor update failed");
  if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({videoId,pageToken:next,...(state.refresh?{refresh:true,stopBefore:state.stopBefore}: {})}),items_processed:(job.items_processed||0)+rows.length,error_code:null,error_message:null});
  else await patchJob(e,job.id,{status:"completed",cursor:JSON.stringify({videoId,pageToken:null,...(state.refresh?{refresh:true,stopBefore:state.stopBefore}: {})}),items_processed:(job.items_processed||0)+rows.length,finished_at:new Date().toISOString(),error_code:null,error_message:null});
