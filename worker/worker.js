@@ -46,11 +46,9 @@ async function cacheAuthors(e,comments){
   if(!missing.length)return;
   const details=await yt(e,"channels",{part:"snippet",id:missing.join(","),maxResults:50});
   const now=new Date().toISOString();
-  const rows=missing.map(id=>{const old=knownMap.get(id);return{channel_id:id,handle:old?.handle||null,display_name:old?.display_name||null,fetched_at:now,updated_at:now}});
-  await upsert(e,"cf_authors",rows,"channel_id");
   const byId=new Map((details.items||[]).map(ch=>[ch.id,ch]));
-  const refreshed=missing.filter(id=>byId.has(id)).map(id=>{const ch=byId.get(id);return{channel_id:id,handle:extractHandle(ch.snippet?.customUrl),display_name:ch.snippet?.title||null,fetched_at:now,updated_at:now}});
-  await upsert(e,"cf_authors",refreshed,"channel_id");
+  const rows=missing.map(id=>{const old=knownMap.get(id),ch=byId.get(id);return{channel_id:id,handle:ch?extractHandle(ch.snippet?.customUrl):(old?.handle||null),display_name:ch?(ch.snippet?.title||null):(old?.display_name||null),fetched_at:now,updated_at:now}});
+  await upsert(e,"cf_authors",rows,"channel_id");
  }));
 }
 async function refreshAuthorBatch(e){
@@ -82,7 +80,7 @@ async function scheduleCommentRefreshes(e){
  const cutoff=new Date(Date.now()-24*60*60*1000).toISOString();
  const active=await db(e,"cf_scan_jobs?select=cursor&status=in.(queued,running)&job_type=eq.video_comments&limit=1000");if(!active.ok)throw Error("refresh_active_jobs_lookup_failed");
  const activeIds=new Set();for(const j of await active.json()){try{const c=JSON.parse(j.cursor||"{}");if(c.videoId)activeIds.add(c.videoId)}catch{}}
- const pending=await db(e,"cf_scan_jobs?select=id&status=eq.queued");if(!pending.ok)throw Error("refresh_queue_size_lookup_failed");if((await pending.json()).length>=100)return{queued:0,reason:"queue_backlog"};
+ const pending=await db(e,"cf_scan_jobs?select=id&status=eq.queued",{prefer:"count=exact",range:"0-0"});if(!pending.ok)throw Error("refresh_queue_size_lookup_failed");if((count(pending)??0)>=100)return{queued:0,reason:"queue_backlog"};
  const candidates=await db(e,"cf_videos?select=video_id,channel_id,comments_checked_at,cf_channels!inner(consent_status)&cf_channels.consent_status=eq.verified&published_at=gte."+encodeURIComponent(cutoffDate().toISOString())+"&comments_checked_at=lt."+encodeURIComponent(cutoff)+"&next_page_token=is.null&order=comments_checked_at.asc&limit=100");if(!candidates.ok)throw Error("refresh_candidate_lookup_failed");
  const rows=(await candidates.json()).filter(v=>!activeIds.has(v.video_id)).slice(0,MAX_PARALLEL_COMMENT_JOBS).map(v=>({channel_id:v.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.video_id,pageToken:null,refresh:true}),items_processed:0}));
  if(rows.length){const r=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(rows),signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("refresh jobs insert failed:"+r.status+" "+(await r.text()).slice(0,200));}
