@@ -19,7 +19,7 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 ## Web pages
 - `index.html`: dashboard and admin tools.
 - `comments.html`: saved comments list, opened in a separate tab.
-- `analytics.html`: collection progress, ETA, speed, daily/weekly history, word/author/video rankings, keyword counts, channel progress, and database size.
+- `analytics.html`: collection progress, ETA, speed, daily/weekly history, recent comment collection update history, word/author/video rankings, keyword counts, channel progress, and database size.
 - `author.html`: per-commenter saved comment history with pagination.
 - `config.js`: shared API base URL for production/staging switching.
 
@@ -29,6 +29,7 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 - GET /api/connection-test
 - GET /api/dashboard
 - GET /api/analytics?days=30&keyword=...（進捗・収集速度・履歴・ランキング・キーワード集計・DB容量）
+- GET /api/updates?limit=50（直近のコメント初回取得・定期更新履歴）
 - GET /api/search?authorChannelId=UC...（投稿者別検索・ページング）
 - GET /api/comments?page=1&perPage=50&q=...（保存コメント一覧・ページング）
 - POST /api/admin/register-channel (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC...","displayName":"...","permissionConfirmed":true}; only owner/explicitly consented channels)
