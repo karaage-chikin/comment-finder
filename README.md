@@ -4,7 +4,7 @@
 
 ## 自動収集エンジン
 
-Cloudflare Worker Cron（5分ごと）が1回あたり最大4ジョブを処理します。
+Cloudflare Worker Cron（5分ごと）が1回あたり最大4ジョブを処理します。動画発見を先行し、残り最大3件のコメント取得ジョブを並列実行します。ジョブ取得はDBの状態を条件にした原子的な更新で確保し、競合時は別ジョブを再選択します。
 
 1. 承認済みチャンネルのUploadsプレイリストを発見
 2. 動画をページ単位で取得
@@ -57,4 +57,4 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 Cloudflare Worker Secrets: YOUTUBE_API_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL, ADMIN_API_TOKEN. ADMIN_API_TOKENは新しいランダムSecretとしてCloudflare側に設定し、ブラウザ/GitHubには絶対に置かないでください。
 
 ## Deploy
-`wrangler deploy`。Cronは5分間隔で、1回あたり最大4ジョブを処理します。ハンドル再取得は毎日12:00 JSTごろ、最大50人ずつ実行します。GitHub Pagesはリポジトリ設定でmain / rootを公開対象にしてください。
+`wrangler deploy`。Cronは5分間隔で、1回あたり最大4ジョブ（動画発見1件を優先し、コメント取得最大3件を並列）を処理します。ハンドル再取得は毎日12:00 JSTごろ、最大50人ずつ実行します。GitHub Pagesはリポジトリ設定でmain / rootを公開対象にしてください。
