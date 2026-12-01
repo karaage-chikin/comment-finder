@@ -1,5 +1,5 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
-const APP_VERSION="0.5.3";
+const APP_VERSION="0.5.4";
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
 const COLLECTION_YEARS=5;const RATE_BUCKETS=new Map();const REGISTERED_CACHE={at:0,ids:new Set()};const DASHBOARD_CACHE={at:0,value:null};
 function cutoffDate(){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()-COLLECTION_YEARS);return d;}
@@ -98,6 +98,20 @@ async function handle(request,env){const origin=request.headers.get("Origin");if
   const days=Math.max(7,Math.min(365,Number(u.searchParams.get("days")||30)));
   const keyword=(u.searchParams.get("keyword")||"").trim().slice(0,100);
   try{const r=await db(env,"rpc/cf_analytics_dashboard",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({p_days:days,p_keyword:keyword})});if(!r.ok)throw Error("analytics rpc failed:"+r.status);const data=await r.json();return json({ok:true,...data,updatedAt:new Date().toISOString()},200,cors)}catch(err){console.error("analytics endpoint failed",err.message);return json({ok:false,message:"分析データを取得できませんでした。"},502,cors)}
+ }
+ if(u.pathname==="/api/updates"&&request.method==="GET"){
+  if(!rateAllowed(request,"updates",30,60000))return json({ok:false,message:"更新履歴へのアクセスが多すぎます。少し待ってください。"},429,cors);
+  const limit=Math.max(1,Math.min(100,Number(u.searchParams.get("limit")||50)));
+  try{
+   const r=await db(env,"cf_scan_jobs?select=id,channel_id,cursor,finished_at,items_processed&status=eq.completed&job_type=eq.video_comments&finished_at=not.is.null&order=finished_at.desc&limit="+limit);
+   if(!r.ok)throw Error("updates_jobs_lookup_failed:"+r.status);
+   const jobs=await r.json(),parsed=jobs.map(j=>{let c={};try{c=JSON.parse(j.cursor||"{}")}catch{}return{...j,videoId:c.videoId||null,isRefresh:c.refresh===true}});
+   const channelIds=[...new Set(parsed.map(x=>x.channel_id).filter(Boolean))],videoIds=[...new Set(parsed.map(x=>x.videoId).filter(Boolean))],channels=new Map(),videos=new Map();
+   if(channelIds.length){const cr=await db(env,"cf_channels?select=channel_id,display_name,consent_status&channel_id=in.("+channelIds.map(encodeURIComponent).join(",")+")");if(!cr.ok)throw Error("updates_channels_lookup_failed");for(const c of await cr.json())if(c.consent_status==="verified")channels.set(c.channel_id,c.display_name||c.channel_id);}
+   if(videoIds.length){const vr=await db(env,"cf_videos?select=video_id,title&video_id=in.("+videoIds.map(encodeURIComponent).join(",")+")");if(!vr.ok)throw Error("updates_videos_lookup_failed");for(const v of await vr.json())videos.set(v.video_id,v.title||"タイトル不明");}
+   const items=parsed.filter(x=>channels.has(x.channel_id)).map(x=>({jobId:x.id,finishedAt:x.finished_at,channelId:x.channel_id,channelName:channels.get(x.channel_id),videoId:x.videoId,videoTitle:videos.get(x.videoId)||"動画情報なし",videoUrl:x.videoId?"https://www.youtube.com/watch?v="+encodeURIComponent(x.videoId):null,checkedComments:Number(x.items_processed)||0,updateType:x.isRefresh?"定期更新":"初回取得"}));
+   return json({ok:true,count:items.length,items,updatedAt:new Date().toISOString(),note:"確認件数には既存コメントの更新・重複分が含まれる場合があります。"},200,cors);
+  }catch(err){console.error("updates endpoint failed",err.message);return json({ok:false,message:"更新履歴を取得できませんでした。"},502,cors)}
  }
  if(u.pathname==="/api/search"&&request.method==="GET"){
   if(!rateAllowed(request,"search",60))return json({ok:false,message:"検索回数が多すぎます。少し待って再試行してください。"},429,cors);
