@@ -1,5 +1,6 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
-const APP_VERSION="0.5.8";
+const APP_VERSION="0.6.0";
+const MAX_PARALLEL_COMMENT_JOBS=5;
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
 const COLLECTION_YEARS=5;const RATE_BUCKETS=new Map();const REGISTERED_CACHE={at:0,ids:new Set()};const DASHBOARD_CACHE={at:0,value:null};
 function cutoffDate(){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()-COLLECTION_YEARS);return d;}
@@ -83,12 +84,13 @@ async function scheduleCommentRefreshes(e){
  const activeIds=new Set();for(const j of await active.json()){try{const c=JSON.parse(j.cursor||"{}");if(c.videoId)activeIds.add(c.videoId)}catch{}}
  const pending=await db(e,"cf_scan_jobs?select=id&status=eq.queued");if(!pending.ok)throw Error("refresh_queue_size_lookup_failed");if((await pending.json()).length>=100)return{queued:0,reason:"queue_backlog"};
  const candidates=await db(e,"cf_videos?select=video_id,channel_id,comments_checked_at,cf_channels!inner(consent_status)&cf_channels.consent_status=eq.verified&published_at=gte."+encodeURIComponent(cutoffDate().toISOString())+"&comments_checked_at=lt."+encodeURIComponent(cutoff)+"&next_page_token=is.null&order=comments_checked_at.asc&limit=100");if(!candidates.ok)throw Error("refresh_candidate_lookup_failed");
- const rows=(await candidates.json()).filter(v=>!activeIds.has(v.video_id)).slice(0,3).map(v=>({channel_id:v.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.video_id,pageToken:null,refresh:true}),items_processed:0}));
+ const rows=(await candidates.json()).filter(v=>!activeIds.has(v.video_id)).slice(0,MAX_PARALLEL_COMMENT_JOBS).map(v=>({channel_id:v.channel_id,status:JOB_STATUS.QUEUED,job_type:"video_comments",cursor:JSON.stringify({videoId:v.video_id,pageToken:null,refresh:true}),items_processed:0}));
  if(rows.length){const r=await fetch(new URL("/rest/v1/cf_scan_jobs",e.SUPABASE_URL),{method:"POST",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify(rows),signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("refresh jobs insert failed:"+r.status+" "+(await r.text()).slice(0,200));}
  return{queued:rows.length,checkedCandidates:candidates.headers.get("content-range")||null};
 }
 async function recoverStaleJobs(e){const cutoff=new Date(Date.now()-30*60*1000).toISOString();const r=await fetch(new URL("/rest/v1/cf_scan_jobs?status=eq.running&or=(started_at.lt."+encodeURIComponent(cutoff)+",started_at.is.null)",e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=representation"}),body:JSON.stringify({status:JOB_STATUS.QUEUED,started_at:null,finished_at:null,error_code:"stale_job_requeued",error_message:"Worker execution expired; safely returned to queue. The saved cursor was preserved."}),signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("stale job recovery failed: "+r.status);const rows=await r.json();return rows.length}
 async function processOne(e,preferChannel=false,runRecovery=true){
+ const jobStartedAt=Date.now();
  if(!e.SUPABASE_URL||!e.SUPABASE_SERVICE_ROLE_KEY||!e.YOUTUBE_API_KEY)return{ok:false,error:"missing_secrets"};
  const recovered=runRecovery?await recoverStaleJobs(e):0;
  let job=null;
@@ -110,7 +112,7 @@ async function processOne(e,preferChannel=false,runRecovery=true){
    if(!r.ok)throw Error("channel queue read failed");
    jobs=await r.json();
   }
-  if(!jobs.length)return{ok:true,processed:false,recovered};
+  if(!jobs.length)return{ok:true,processed:false,recovered,durationMs:Date.now()-jobStartedAt};
   const candidate=jobs[0];
   const claim=await fetch(new URL("/rest/v1/cf_scan_jobs?id=eq."+candidate.id+"&status=eq.queued",e.SUPABASE_URL),{
    method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=representation"}),
@@ -121,7 +123,7 @@ async function processOne(e,preferChannel=false,runRecovery=true){
   const claimed=await claim.json();
   if(claimed.length)job=candidate;
  }
- if(!job)return{ok:true,processed:false,raceLost:true,recovered};
+ if(!job)return{ok:true,processed:false,raceLost:true,recovered,durationMs:Date.now()-jobStartedAt};
  try{
   // Re-check consent immediately before any YouTube collection work.
   const consent=await db(e,"cf_channels?select=consent_status&channel_id=eq."+encodeURIComponent(job.channel_id)+"&limit=1");
@@ -129,14 +131,16 @@ async function processOne(e,preferChannel=false,runRecovery=true){
   const consentRows=await consent.json();
   if(!consentRows.length||consentRows[0].consent_status!=="verified"){
    await patchJob(e,job.id,{status:JOB_STATUS.PAUSED,error_code:"channel_consent_revoked",error_message:"Channel permission is no longer verified; collection was paused.",finished_at:new Date().toISOString()});
-   return{ok:true,processed:true,paused:true,jobId:job.id,jobType:job.job_type,recovered};
+   const durationMs=Date.now()-jobStartedAt;console.log("job completed",JSON.stringify({jobId:job.id,jobType:job.job_type,status:"paused",durationMs}));
+   return{ok:true,processed:true,paused:true,jobId:job.id,jobType:job.job_type,recovered,durationMs};
   }
   if(job.job_type==="channel_videos")await processChannelVideos(e,job);
   else if(job.job_type==="video_comments")await processVideoComments(e,job);
   else await patchJob(e,job.id,{status:JOB_STATUS.PAUSED,error_code:"unsupported_job_type",error_message:"Unsupported job type",finished_at:new Date().toISOString()});
-  return{ok:true,processed:true,jobId:job.id,jobType:job.job_type,recovered};
+  const durationMs=Date.now()-jobStartedAt;console.log("job completed",JSON.stringify({jobId:job.id,jobType:job.job_type,status:"processed",durationMs}));
+  return{ok:true,processed:true,jobId:job.id,jobType:job.job_type,recovered,durationMs};
  }catch(err){
-  console.error("collection job failed",JSON.stringify({jobId:job.id,jobType:job.job_type,message:err.message,stack:err.stack}));
+  console.error("collection job failed",JSON.stringify({jobId:job.id,jobType:job.job_type,durationMs:Date.now()-jobStartedAt,message:err.message,stack:err.stack}));
   const quota=["quotaExceeded","dailyLimitExceeded"].includes(err.message);
   await patchJob(e,job.id,{status:quota?JOB_STATUS.PAUSED:JOB_STATUS.FAILED,error_code:String(err.message||"collection_error").slice(0,120),error_message:String(err.apiMessage||err.message||"Collection failed").slice(0,500),finished_at:new Date().toISOString()});
   throw err;
@@ -242,4 +246,4 @@ async function handle(request,env){const origin=request.headers.get("Origin");if
  if(u.pathname==="/api/admin/scan"&&request.method==="POST"){if(!env.ADMIN_API_TOKEN)return json({ok:false,message:"管理者認証を設定してください。"},503,cors);if(!authorized(request,env))return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);let b;try{b=await request.json()}catch{return json({ok:false,message:"JSON形式が正しくありません。"},400,cors)}const id=String(b.channelId||"").trim();if(!valid(id))return json({ok:false,message:"チャンネルIDの形式を確認してください。"},400,cors);try{const c=await db(env,"cf_channels?select=channel_id,consent_status&channel_id=eq."+encodeURIComponent(id)+"&limit=1");if(!c.ok)throw Error("lookup");const rows=await c.json();if(!rows.length||rows[0].consent_status!=="verified")return json({ok:false,message:"管理者確認・承認済みチャンネルのみ収集できます。"},403,cors);await createJob(env,{channel_id:id,status:"queued",job_type:"channel_videos",cursor:null,items_processed:0});return json({ok:true,message:"動画発見ジョブをキューに追加しました。"},202,cors)}catch{return json({ok:false,message:"収集ジョブを作成できませんでした。"},502,cors)}}
  if(u.pathname==="/api/admin/run-once"&&request.method==="POST"){if(!authorized(request,env))return json({ok:false,message:"管理者認証に失敗しました。"},401,cors);try{return json(await processOne(env),200,cors)}catch(e){return json({ok:false,message:"収集処理に失敗しました。",error:e.message},500,cors)}}
  return json({ok:false,message:"Not found"},404,cors)}
-export default{fetch:handle,async scheduled(event,env,ctx){ctx.waitUntil((async()=>{const now=new Date();if(now.getUTCHours()===3&&now.getUTCMinutes()<15){try{const refreshed=await refreshAuthorBatch(env);console.log("daily author handle refresh",JSON.stringify(refreshed));}catch(err){console.error("daily author handle refresh failed",err.message)}}try{const refresh=await scheduleCommentRefreshes(env);if(refresh.queued)console.log("new-comment refresh jobs queued",JSON.stringify(refresh));}catch(err){console.error("comment refresh scheduling failed",err.message)}let stopForQuota=false;try{const first=await processOne(env,true,true);if(first.error==="missing_secrets")return;}catch(err){console.error("scheduled priority job failed",JSON.stringify({message:err.message,stack:err.stack}));if(["quotaExceeded","dailyLimitExceeded"].includes(err.message))stopForQuota=true;}if(!stopForQuota){const parallel=await Promise.allSettled(Array.from({length:3},()=>processOne(env,false,false)));for(const result of parallel)if(result.status==="rejected"){const err=result.reason;console.error("scheduled parallel job failed",JSON.stringify({message:err?.message||String(err),stack:err?.stack}));if(["quotaExceeded","dailyLimitExceeded"].includes(err?.message))stopForQuota=true;}}})())}};
+export default{fetch:handle,async scheduled(event,env,ctx){ctx.waitUntil((async()=>{const now=new Date();if(now.getUTCHours()===3&&now.getUTCMinutes()<15){try{const refreshed=await refreshAuthorBatch(env);console.log("daily author handle refresh",JSON.stringify(refreshed));}catch(err){console.error("daily author handle refresh failed",err.message)}}try{const refresh=await scheduleCommentRefreshes(env);if(refresh.queued)console.log("new-comment refresh jobs queued",JSON.stringify(refresh));}catch(err){console.error("comment refresh scheduling failed",err.message)}let stopForQuota=false;try{const first=await processOne(env,true,true);if(first.error==="missing_secrets")return;}catch(err){console.error("scheduled priority job failed",JSON.stringify({message:err.message,stack:err.stack}));if(["quotaExceeded","dailyLimitExceeded"].includes(err.message))stopForQuota=true;}if(!stopForQuota){const parallel=await Promise.allSettled(Array.from({length:MAX_PARALLEL_COMMENT_JOBS},()=>processOne(env,false,false)));let completedParallel=0,failedParallel=0;for(const result of parallel){if(result.status==="fulfilled"&&result.value?.processed)completedParallel++;if(result.status==="rejected")failedParallel++;}console.log("parallel batch summary",JSON.stringify({configuredConcurrency:MAX_PARALLEL_COMMENT_JOBS,completed:completedParallel,failed:failedParallel,durationMs:parallel.reduce((m,x)=>Math.max(m,x.status==="fulfilled"?(x.value?.durationMs||0):0),0)}));for(const result of parallel)if(result.status==="rejected"){const err=result.reason;console.error("scheduled parallel job failed",JSON.stringify({message:err?.message||String(err),stack:err?.stack}));if(["quotaExceeded","dailyLimitExceeded"].includes(err?.message))stopForQuota=true;}}})())}};
