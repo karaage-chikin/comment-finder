@@ -27,6 +27,7 @@
 <section class="panel"><h2>動画別コメント数ランキング</h2><ol id="videos" class="rank-list"></ol></section>
 <section class="panel"><h2>キーワード出現回数</h2><form id="keyword-form" class="controls"><div><label for="keyword">キーワード</label><input id="keyword" maxlength="100" placeholder="例：建築、統合版、Minecraft"></div><button type="submit">調べる</button><strong id="keyword-count">—</strong></form></section>
 <section class="panel"><h2>チャンネルごとの収集進捗</h2><p class="muted">上位100チャンネルを未完了動画数の多い順に表示</p><div id="channels" class="channel-progress"></div></section>
+<section class="panel"><div class="section-heading"><div><h2>更新履歴</h2><p class="muted">コメントの初回取得・定期更新の直近50件</p></div><button id="updates-refresh" type="button">履歴を更新</button></div><div id="updates-list" class="updates-list" aria-live="polite">読み込み中…</div><p class="muted">※確認件数には既存コメントの更新・重複分が含まれる場合があります。</p></section>
 <section class="panel"><h2>データベース使用容量</h2><div class="storage-grid"><div><span>DB全体</span><strong id="db-size">—</strong></div><div><span>コメントテーブル</span><strong id="comments-size">—</strong></div><div><span>動画テーブル</span><strong id="videos-size">—</strong></div><div><span>収集ジョブテーブル</span><strong id="jobs-size">—</strong></div></div><p class="muted">DB全体はPostgreSQLのデータベースサイズです。ディスク全体の使用量やWAL容量とは異なります。</p></section>
 <footer>Comment Finder · 集計は保存済みデータに基づきます。コメントの内容は保存時点の情報です。</footer>
 </main><script src="config.js"></script><script src="analytics.js"></script></body></html>
