@@ -3,7 +3,7 @@
 <div class="brand">COMMENT FINDER · DATABASE</div><h1>保存コメント一覧</h1>
 <p class="muted">許可確認済みチャンネルから保存されたコメントを、新しい順に表示します。トップページとは独立したページです。</p>
 <section class="panel"><form id="filter-form"><div class="row">
-<div class="field"><label for="filter-query">コメント・投稿者名・動画タイトルで検索</label><input id="filter-query" maxlength="120" placeholder="キーワードを入力"></div>
+<div class="field"><label for="filter-query">コメント本文・投稿者名で検索</label><input id="filter-query" maxlength="120" placeholder="キーワードを入力"></div>
 <div class="field" style="max-width:180px"><label for="per-page">1ページの件数</label><select id="per-page"><option value="20">20件</option><option value="50" selected>50件</option><option value="100">100件</option></select></div>
 <button id="filter-button" type="submit">検索・更新</button></div></form><div id="status" class="status" role="status" aria-live="polite">読み込み中…</div></section>
 <section class="panel"><div id="list" class="list"><div class="empty">コメントを読み込んでいます…</div></div><div class="pager"><button id="prev" type="button" disabled>前のページ</button><span id="page-label" class="muted">1 / 1ページ</span><button id="next" type="button" disabled>次のページ</button></div></section>
