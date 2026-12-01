@@ -14,3 +14,14 @@ enabled = true
 
 [triggers]
 crons = ["*/5 * * * *"]
+
+[[queues.producers]]
+queue = "comment-finder-jobs"
+binding = "JOBS_QUEUE"
+
+[[queues.consumers]]
+queue = "comment-finder-jobs"
+max_batch_size = 1
+max_batch_timeout = 1
+max_retries = 1
+max_concurrency = 5
