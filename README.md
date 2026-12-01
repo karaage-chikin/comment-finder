@@ -19,6 +19,8 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 ## Web pages
 - `index.html`: dashboard and admin tools.
 - `comments.html`: saved comments list, opened in a separate tab.
+- `analytics.html`: collection progress, ETA, speed, daily/weekly history, word/author/video rankings, keyword counts, channel progress, and database size.
+- `author.html`: per-commenter saved comment history with pagination.
 - `config.js`: shared API base URL for production/staging switching.
 
 ## API
@@ -26,11 +28,22 @@ YouTube APIの利用枠やコメント無効化・削除・非公開化の状態
 - GET /api/status
 - GET /api/connection-test
 - GET /api/dashboard
+- GET /api/analytics?days=30&keyword=...（進捗・収集速度・履歴・ランキング・キーワード集計・DB容量）
 - GET /api/search?authorChannelId=UC...（投稿者別検索・ページング）
 - GET /api/comments?page=1&perPage=50&q=...（保存コメント一覧・ページング）
 - POST /api/admin/register-channel (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC...","displayName":"...","permissionConfirmed":true}; only owner/explicitly consented channels)
 - POST /api/admin/scan (Authorization: Bearer ADMIN_API_TOKEN, body: {"channelId":"UC..."})
+- GET /api/admin/failed-jobs (Authorization: Bearer ADMIN_API_TOKEN)
+- POST /api/admin/retry-failed (Authorization: Bearer ADMIN_API_TOKEN, body: `{"jobId":123}`)
 - POST /api/admin/run-once (Authorization: Bearer ADMIN_API_TOKEN)
+
+## Analytics notes
+
+- ETA is an estimate based on recent completed collection jobs and the current queue; newly discovered videos, YouTube quota limits, and disabled comments can change it.
+- Collection speed is calculated from completed video-comment jobs in the latest 60 minutes. A quiet interval can display zero even while queued work remains.
+- Japanese phrase ranking uses a lightweight character-pattern extractor, not a Japanese morphological dictionary. Treat it as frequent phrases rather than exact linguistic word counts.
+- Database size reports PostgreSQL database/table sizes; it is not the same as total disk usage or WAL usage.
+- Failed jobs can be retried individually from the admin panel. Only jobs for still-approved channels and in-scope videos are re-queued.
 
 ## Security notes
 - APIのCORSはGitHub PagesのOriginに限定します。
