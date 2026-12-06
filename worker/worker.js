@@ -76,7 +76,7 @@ async function processVideoComments(e,job){let state={};try{state=JSON.parse(job
  }
  const authorTask=cacheAuthors(e,rows).catch(authorErr=>{console.error("author handle cache failed",JSON.stringify({videoId,message:authorErr.message}));});await Promise.all([authorTask,upsert(e,"cf_comments",rows,"comment_id")]);const next=reachedKnownBoundary?null:(page.nextPageToken||null);
  const videoPatch=await fetch(new URL("/rest/v1/cf_videos?video_id=eq."+encodeURIComponent(videoId),e.SUPABASE_URL),{method:"PATCH",headers:h(e,{"content-type":"application/json",prefer:"return=minimal"}),body:JSON.stringify({comments_checked_at:new Date().toISOString(),next_page_token:next}),signal:AbortSignal.timeout(12000)});if(!videoPatch.ok)throw Error("video cursor update failed");
- if(next)await patchJob(e,job.id,{status:"queued",cursor:JSON.stringify({videoId,pageToken:next,...(state.refresh?{refresh:true,stopBefore:state.stopBefore}: {})}),items_processed:(job.items_processed||0)+rows.length,error_code:null,error_message:null});
+ if(next)await patchJob(e,job.id,{status:"queued",queued_at:new Date().toISOString(),available_at:new Date().toISOString(),cursor:JSON.stringify({videoId,pageToken:next,...(state.refresh?{refresh:true,stopBefore:state.stopBefore}: {})}),items_processed:(job.items_processed||0)+rows.length,error_code:null,error_message:null});
  else await patchJob(e,job.id,{status:"completed",cursor:JSON.stringify({videoId,pageToken:null,...(state.refresh?{refresh:true,stopBefore:state.stopBefore}: {})}),items_processed:(job.items_processed||0)+rows.length,finished_at:new Date().toISOString(),error_code:null,error_message:null});
 }
 async function scheduleCommentRefreshes(e){
