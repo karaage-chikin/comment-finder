@@ -12,6 +12,9 @@
 <div class="metric"><span>収集待ちジョブ</span><strong id="queued-jobs">—</strong><small>ジョブ</small></div>
 <div class="metric"><span>実行中ジョブ</span><strong id="running-jobs">—</strong><small>ジョブ</small></div>
 <div class="metric"><span>失敗ジョブ</span><strong id="failed-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>完了ジョブ</span><strong id="completed-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>一時停止ジョブ</span><strong id="paused-jobs">—</strong><small>ジョブ</small></div>
+<div class="metric"><span>古い実行中ジョブ</span><strong id="stale-running-jobs">—</strong><small>15分以上更新されていない実行中ジョブ</small></div>
 <div class="metric"><span>コメント取得待ち</span><strong id="queued-comment-jobs">—</strong><small>動画コメントジョブ</small></div>
 </section>
 <section class="panel"><h2>Cloudflare Queues の処理状況</h2><div class="grid" aria-label="Queue処理状況">
@@ -20,6 +23,7 @@
 <div class="metric"><span>Queue待機（推定）</span><strong id="queue-waiting">—</strong><small>未消費の通知数</small></div>
 <div class="metric"><span>Queue通知送信</span><strong id="queue-enqueued">—</strong><small>導入後の累計</small></div>
 </div><p id="queue-stats-note" class="muted">Queueの統計を読み込み中…</p><p class="muted">※処理成功・失敗はQueue経由の実績。待機数は送信通知数からConsumer消費数を差し引いた推定値です。Supabaseの収集待ちジョブ数とは異なります。統計は今回の計測開始後から蓄積します。</p></section>
+<section class="panel"><h2>YouTube API利用枠・定期実行</h2><div class="grid"><div class="metric"><span>YouTube API利用枠</span><strong id="quota-state">確認中…</strong><small id="quota-note">利用枠の状態を確認しています。</small></div><div class="metric"><span>収集ジョブの最終開始</span><strong id="cron-state">確認中…</strong><small id="cron-note">最終開始時刻を確認しています。</small></div></div><p class="muted">YouTube Data APIは残り利用単位をAPIから数値取得できません。quotaExceeded / dailyLimitExceededを検知した場合に「利用枠切れ」と表示し、太平洋時間の翌日0時以降にカーソルを保持したまま再開します。</p></section>
 <section class="panel"><h2>収集進捗・速度</h2><div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div><p id="progress-label" class="muted">—</p><div class="speed-grid"><div><span>コメント取得速度</span><strong id="comments-speed">—</strong><small>件 / 分（直近60分）</small></div><div><span>完了ジョブ速度</span><strong id="jobs-speed">—</strong><small>件 / 分（直近60分）</small></div><div><span>終了予定時刻</span><strong id="eta">計測中</strong><small id="eta-note">完了履歴から推定</small></div></div></section>
 <section class="grid-two">
 <div class="panel"><h2>コメント数の推移</h2><p class="muted">コメント投稿日を日別に集計</p><div id="comment-trend" class="bars"></div></div>
