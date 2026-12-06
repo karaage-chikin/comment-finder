@@ -1,5 +1,5 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
-const APP_VERSION="0.8.5";
+const APP_VERSION="0.8.6";
 const MAX_PARALLEL_COMMENT_JOBS=2;
 const MAX_INTERNAL_TICKS_PER_CRON=24;
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
@@ -40,7 +40,7 @@ async function processChannelVideos(e,job){let state={};try{state=job.cursor?JSO
 }
 function extractHandle(customUrl){const raw=String(customUrl||"").trim();const m=raw.match(/@([A-Za-z0-9._-]+)/);return m?m[1].toLowerCase():null}
 async function cacheAuthors(e,comments){
- const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))];
+ const ids=[...new Set(comments.map(x=>x.author_channel_id).filter(id=>/^UC[a-zA-Z0-9_-]{20,}$/.test(id||"")))].slice(0,50);
  const batches=[];for(let i=0;i<ids.length;i+=50)batches.push(ids.slice(i,i+50));
  await Promise.all(batches.map(async batch=>{
   const known=await db(e,"cf_authors?select=channel_id,handle,display_name,fetched_at&channel_id=in.("+batch.map(encodeURIComponent).join(",")+")");
