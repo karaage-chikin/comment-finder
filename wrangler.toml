@@ -13,7 +13,7 @@ invocation_logs = true
 enabled = true
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 [[queues.producers]]
 queue = "comment-finder-jobs"
