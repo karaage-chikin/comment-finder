@@ -1,7 +1,7 @@
 const ALLOWED_ORIGIN="https://karaage-chikin.github.io";
 const APP_VERSION="0.8.4";
 const MAX_PARALLEL_COMMENT_JOBS=5;
-const MAX_INTERNAL_TICKS_PER_CRON=8;
+const MAX_INTERNAL_TICKS_PER_CRON=16;
 const JOB_STATUS={QUEUED:"queued",RUNNING:"running",PAUSED:"paused",FAILED:"failed",COMPLETED:"completed"};
 const COLLECTION_YEARS=5;const RATE_BUCKETS=new Map();const REGISTERED_CACHE={at:0,ids:new Set()};const DASHBOARD_CACHE={at:0,value:null};
 function cutoffDate(){const d=new Date();d.setUTCFullYear(d.getUTCFullYear()-COLLECTION_YEARS);return d;}
