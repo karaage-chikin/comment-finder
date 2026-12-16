@@ -88,9 +88,16 @@ async function main() {
     const maxId = await turso.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM cf_scan_jobs");
     const id = Number(maxId.rows[0].max_id || 0);
     await turso.execute({
-      sql: "INSERT INTO sqlite_sequence(name, seq) VALUES ('cf_scan_jobs', ?) ON CONFLICT(name) DO UPDATE SET seq=excluded.seq",
+      sql: "UPDATE sqlite_sequence SET seq = ? WHERE name = 'cf_scan_jobs'",
       args: [id],
     });
+    const sequence = await turso.execute("SELECT seq FROM sqlite_sequence WHERE name = 'cf_scan_jobs'");
+    if (!sequence.rows.length) {
+      await turso.execute({
+        sql: "INSERT INTO sqlite_sequence(name, seq) VALUES ('cf_scan_jobs', ?)",
+        args: [id],
+      });
+    }
     console.log("Copied public tables. Private queue-event history and analytics RPC are not part of this first data pass.");
   }
   await turso.close();
