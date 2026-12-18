@@ -11,6 +11,21 @@ This migration is deliberately separate from the production Worker. It does not 
 - Private `cf_queue_events` history and the PostgreSQL analytics RPC are explicitly not migrated by this first pass.
 - The live Worker remains on Supabase until a separate libSQL implementation is completed and verified.
 
+## Verified source snapshot (2026-12-18)
+
+Exact PostgreSQL counts checked with SQL:
+
+| Table | Rows |
+|---|---:|
+| `cf_channels` | 462 |
+| `cf_videos` | 149,393 |
+| `cf_authors` | 439,446 |
+| `cf_comments` | 1,661,871 |
+| `cf_scan_jobs` | 190,122 |
+| `private.cf_queue_events` | 18,602 |
+
+The five public tables used by the importer were checked against the live PostgreSQL schema. Required columns match, job status/type values satisfy the Turso CHECK constraints, required video titles/comment text are non-null, and all video/comment/job foreign-key references resolve. Private queue-event history is not included in this initial public-table copy.
+
 ## GitHub Actions setup
 
 Add these four repository Actions secrets (Settings → Secrets and variables → Actions):
