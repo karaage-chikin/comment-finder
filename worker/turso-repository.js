@@ -216,12 +216,12 @@ export async function listComments(env, {page=1, perPage=50, query=""}) {
   const args=q ? ["%"+q+"%","%"+q+"%"] : [];
   const base=`FROM cf_comments c JOIN cf_videos v ON v.video_id=c.video_id
     JOIN cf_channels ch ON ch.channel_id=v.channel_id
+    LEFT JOIN cf_authors a ON a.channel_id=c.author_channel_id
     WHERE ch.consent_status='verified'${searchClause}`;
   const countRow=await first(env,"SELECT COUNT(*) AS n "+base,args);
   const rows=await all(env,`SELECT c.comment_id,c.author_channel_id,c.author_display_name,c.comment_text,c.published_at,c.video_id,
       v.title AS video_title,a.handle,a.display_name AS author_display_name_cached
-    ${base} LEFT JOIN cf_authors a ON a.channel_id=c.author_channel_id
-    ORDER BY c.published_at DESC LIMIT ? OFFSET ?`,[...args,size,offset]);
+    ${base} ORDER BY c.published_at DESC LIMIT ? OFFSET ?`,[...args,size,offset]);
   return {totalCount:Number(countRow?.n||0),items:rows};
 }
 
