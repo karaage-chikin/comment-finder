@@ -65,6 +65,12 @@ async function main() {
   const existing = new Set(check.rows.map(row => String(row.name)));
   for (const table of tables) {
     if (!existing.has(table.name)) throw new Error(`Turso table missing: ${table.name}. Apply migrations/turso/schema.sql first.`);
+    const info = await turso.execute(`PRAGMA table_info("${table.name}")`);
+    const actualColumns = new Set(info.rows.map(row => String(row.name)));
+    const missingColumns = table.columns.filter(column => !actualColumns.has(column));
+    if (missingColumns.length) {
+      throw new Error(`Turso schema mismatch for ${table.name}; missing columns: ${missingColumns.join(", ")}`);
+    }
   }
 
   console.log(APPLY ? "APPLY MODE: rows will be copied." : "DRY RUN: no rows will be written.");
@@ -82,6 +88,14 @@ async function main() {
       await sleep(40);
     }
     console.log(`Finished ${table.name}: ${total} rows`);
+    if (APPLY) {
+      const target = await turso.execute({ sql: `SELECT COUNT(*) AS row_count FROM "${table.name}"` });
+      const targetCount = Number(target.rows[0].row_count);
+      console.log(`VERIFY ${table.name}: source=${total}, Turso=${targetCount}`);
+      if (targetCount !== total) {
+        throw new Error(`Row-count mismatch for ${table.name}: source=${total}, Turso=${targetCount}`);
+      }
+    }
   }
 
   if (APPLY) {
@@ -98,7 +112,11 @@ async function main() {
         args: [id],
       });
     }
-    console.log("Copied public tables. Private queue-event history and analytics RPC are not part of this first data pass.");
+    const fk = await turso.execute("PRAGMA foreign_key_check");
+    if (fk.rows.length) {
+      throw new Error(`Foreign-key check failed with ${fk.rows.length} violation(s): ${JSON.stringify(fk.rows.slice(0, 5))}`);
+    }
+    console.log("Verified all five public tables and foreign keys. Private queue-event history and analytics RPC are not part of this data pass.");
   }
   await turso.close();
 }
