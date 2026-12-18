@@ -1,4 +1,4 @@
-import { all, first } from "./turso-db.js";
+import { all, first, execute } from "./turso-db.js";
 import { claimNextJob, createJobs, recordQueueEvent, recoverStaleJobs, updateJob, upsertRows } from "./turso-repository.js";
 
 const YT_API = "https://www.googleapis.com/youtube/v3/";
@@ -188,8 +188,7 @@ async function processVideoComments(env, job) {
 
 async function executeVideoCursor(env,videoId,nextPageToken) {
   const now=new Date().toISOString();
-  await (await import("./turso-db.js")).execute(env,
-    "UPDATE cf_videos SET comments_checked_at=?,next_page_token=? WHERE video_id=?",
+  await execute(env,"UPDATE cf_videos SET comments_checked_at=?,next_page_token=? WHERE video_id=?",
     [now,nextPageToken,videoId]);
 }
 
@@ -269,7 +268,6 @@ export async function processOne(env,{preferChannel=false,runRecovery=true,skipQ
     if (channel?.consent_status!=="verified") {
       await updateJob(env,job.id,{status:STATUS.PAUSED,error_code:"channel_consent_revoked",
         error_message:"Channel permission is no longer verified; collection was paused.",finished_at:new Date().toISOString()});
-      await recordQueueEvent(env,"paused",1,"consent-check");
       return {ok:true,processed:true,paused:true,jobId:job.id,jobType:job.job_type,recovered,durationMs:Date.now()-started};
     }
     if (job.job_type==="channel_videos") await processChannelVideos(env,job);
@@ -277,7 +275,6 @@ export async function processOne(env,{preferChannel=false,runRecovery=true,skipQ
     else await updateJob(env,job.id,{status:STATUS.PAUSED,error_code:"unsupported_job_type",
       error_message:"Unsupported job type",finished_at:new Date().toISOString()});
     const durationMs=Date.now()-started;
-    await recordQueueEvent(env,"processed",1,"worker");
     return {ok:true,processed:true,jobId:job.id,jobType:job.job_type,recovered,durationMs};
   } catch(error) {
     const quota=["quotaExceeded","dailyLimitExceeded"].includes(error.message);
@@ -294,7 +291,6 @@ export async function processOne(env,{preferChannel=false,runRecovery=true,skipQ
       error_message:(retry?"自動再試行 "+attempts+"/3（待機列の最後へ移動）: ":"")+String(error.apiMessage||error.message||"Collection failed").slice(0,450),
       finished_at:retry||quota?null:now
     });
-    await recordQueueEvent(env,quota?"paused":"failed",1,"worker");
     throw error;
   }
 }
