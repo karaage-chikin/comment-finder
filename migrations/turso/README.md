@@ -8,7 +8,7 @@ This migration is deliberately separate from the production Worker. It does not 
 - `migrate.mjs` copies the five public data tables in foreign-key order using keyset pagination and idempotent upserts.
 - The importer now saves a durable checkpoint in Turso after each fully written page. If a GitHub Actions run is cancelled or times out, the next `apply` run resumes after the last saved primary key.
 - Each page is replay-safe: if a run stops after writing a page but before saving its checkpoint, that page is safely written again using primary-key upserts.
-- Each run is bounded by a page budget (default 200 pages × 500 rows = up to 100,000 rows). The budget can be changed in the workflow input; use smaller values if Turso rate limits occur.
+- Each run is bounded by a page budget (default 200 pages × 500 rows = up to 100,000 rows). The budget can be changed in the workflow input; use smaller values if Turso rate limits occur. After an `apply` batch ends successfully but is not complete, GitHub Actions automatically dispatches the next batch. The chain stops on completion or on any failed run.
 - Completed tables are checked against an exact Supabase row count and the Turso row count. A mismatch resets that table's checkpoint so a subsequent run recopies that table from the beginning.
 - After all five public tables are complete, the importer updates the SQLite job ID sequence and runs `PRAGMA foreign_key_check`.
 - The script preserves PostgreSQL timestamp strings and `cf_scan_jobs.id` values.
