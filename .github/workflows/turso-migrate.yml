@@ -3,13 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dry-run only, or apply to Turso"
+        description: "dry-run only, or apply resumable copy to Turso"
         required: true
         type: choice
         options:
           - dry-run
           - apply
         default: dry-run
+      max_pages:
+        description: "Maximum 500-row pages copied in this run (1-1000)"
+        required: true
+        type: number
+        default: 200
 permissions:
   contents: read
 jobs:
@@ -31,7 +36,7 @@ jobs:
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: |
           if [ "${{ inputs.mode }}" = "apply" ]; then
-            node migrations/turso/migrate.mjs --apply
+            node migrations/turso/migrate.mjs --apply --max-pages=${{ inputs.max_pages }}
           else
-            node migrations/turso/migrate.mjs
+            node migrations/turso/migrate.mjs --max-pages=${{ inputs.max_pages }}
           fi
