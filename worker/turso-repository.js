@@ -123,7 +123,7 @@ export async function getDashboard(env, collectionCutoff, pacificDayStart) {
   const specs = [
     ["channels", "SELECT COUNT(*) AS n FROM cf_channels WHERE consent_status='verified'"],
     ["videos", "SELECT COUNT(*) AS n FROM cf_videos v JOIN cf_channels c ON c.channel_id=v.channel_id WHERE c.consent_status='verified' AND v.published_at>=?"],
-    ["comments", "SELECT COUNT(*) AS n FROM cf_comments c JOIN cf_videos v ON v.video_id=c.video_id JOIN cf_channels ch ON ch.channel_id=v.channel_id WHERE ch.consent_status='verified' AND v.published_at>=?"],
+    ["comments", "SELECT COUNT(*) AS n FROM cf_comments c JOIN cf_videos v ON v.video_id=c.video_id JOIN cf_channels ch ON ch.channel_id=v.channel_id WHERE ch.consent_status='verified'"],
     ["queuedJobs", "SELECT COUNT(*) AS n FROM cf_scan_jobs WHERE status='queued'"],
     ["queuedCommentVideos", "SELECT COUNT(*) AS n FROM cf_scan_jobs WHERE status='queued' AND job_type='video_comments'"],
     ["runningJobs", "SELECT COUNT(*) AS n FROM cf_scan_jobs WHERE status='running'"],
@@ -137,7 +137,7 @@ export async function getDashboard(env, collectionCutoff, pacificDayStart) {
   ];
   const counts = {};
   await Promise.all(specs.map(async ([key, sql]) => {
-    const args = (key === "videos" || key === "comments") ? [cutoff] :
+    const args = key === "videos" ? [cutoff] :
       key === "quotaBlockedJobs" ? [pacificDayStart] :
       key === "staleRunningJobs" ? [new Date(Date.now()-15*60*1000).toISOString()] : [];
     const row = await first(env, sql, args);
