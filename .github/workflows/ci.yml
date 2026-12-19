@@ -12,9 +12,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install Turso Worker client for adapter checks
+        run: npm install --no-save --no-package-lock @libsql/client
       - name: Check Worker module syntax
-        run: node --input-type=module --check < worker/worker.js
+        run: node --input-type=module --check < worker/worker.js && node --check worker/turso-db.js && node --check worker/turso-repository.js && node --check worker/turso-analytics.js && node --check worker/turso-collector.js && node --check worker/turso-worker.js && node --check scripts/turso-smoke.mjs
       - name: Check frontend scripts
         run: node --check app.js && node --check comments.js && node --check config.js
       - name: Run regression checks
         run: node scripts/check.mjs
+      - name: Run Turso adapter checks
+        run: node scripts/check-turso-db.mjs
